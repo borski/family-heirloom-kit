@@ -6,6 +6,7 @@ import (
 	"html/template"
 	"math"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/borski/family-heirloom-kit/internal/archive"
 	"github.com/borski/family-heirloom-kit/internal/assets"
@@ -76,21 +77,116 @@ func date(n int) string {
 	return fmt.Sprint(n)
 }
 
+func (r renderer) cover(title, edition, period, imprint string, plates []archive.Plate) (template.HTML, error) {
+	var portraits template.HTML
+	n := 0
+	for _, plate := range plates {
+		if plate.Role != "portrait" || n == 2 {
+			continue
+		}
+		photo, err := r.render("book/photo.html", fields{"Image": template.URL(plate.Src), "Caption": plate.Caption.EN})
+		if err != nil {
+			return "", err
+		}
+		portraits += photo
+		n++
+	}
+	return r.render("book/cover.html", fields{
+		"Title": title, "Edition": edition, "Period": period, "Imprint": imprint, "Portraits": portraits,
+	})
+}
+
+func (r renderer) mat(plate archive.Plate) (template.HTML, error) {
+	var boxes template.HTML
+	for i, b := range plate.Boxes {
+		rect, err := r.render("book/box.html", fields{"X": b.Rect[0], "Y": b.Rect[1], "W": b.Rect[2], "H": b.Rect[3],
+			"CX": min(97, max(3, b.Rect[0])), "CY": min(97, max(3, b.Rect[1])), "Number": i + 1})
+		if err != nil {
+			return "", err
+		}
+		boxes += rect
+	}
+	return r.render("book/mat.html", fields{"Image": template.URL(plate.Src), "Caption": plate.Caption.EN, "Boxes": boxes})
+}
+
+// Keep longer entries together. Plan for the longer of both voices so the
+// page count remains verifiable when the selected narration changes.
+func entryBreaks(a archive.Archive) []bool {
+	var breaks []bool
+	used := 3
+	for _, p := range a.People {
+		if p.Living {
+			continue
+		}
+		size := max(utf8.RuneCountInString(p.Story("chronicle")), utf8.RuneCountInString(p.Story("personal"))) +
+			utf8.RuneCountInString(p.Source) + utf8.RuneCountInString(p.Name)
+		units := 1
+		if size > 170 {
+			units = 2
+		}
+		if size > 475 || len(breaks) == 0 {
+			units = 3
+		}
+		start := used+units > 3
+		breaks = append(breaks, start)
+		if start {
+			used = 0
+		}
+		used += units
+	}
+	return breaks
+}
+
 func (r renderer) book(a archive.Archive) (template.HTML, error) {
 	edition := "Chronicle"
 	if r.voice == "personal" {
 		edition = "Personal edition"
 	}
-	pages := []template.HTML{template.HTML("<h1>" + template.HTMLEscapeString(a.Title.EN) + "</h1>")}
+	var people []archive.Person
 	names := map[string]string{}
-	people := a.Viewer(false).People
-	for _, p := range people {
-		names[p.ID] = p.Name
-	}
+	start, end := 10000, 0
 	for _, p := range a.People {
 		if p.Living {
 			continue
 		}
+		people = append(people, p)
+		names[p.ID] = p.Name
+		if p.Born > 0 {
+			start = min(start, p.Born)
+		}
+		end = max(end, p.Died)
+	}
+	period := ""
+	if start <= end {
+		period = fmt.Sprintf("%d to %d", start, end)
+	}
+	cover, err := r.cover(a.Title.EN, edition, period, "A family history", a.Plates)
+	if err != nil {
+		return "", err
+	}
+	pages := []template.HTML{cover}
+	if len(people) > 0 {
+		p := people[0]
+		var photo template.HTML
+		var caption string
+		for _, plate := range a.Plates {
+			if plate.Role == "scene" {
+				caption = plate.Caption.EN
+				photo, err = r.render("book/photo.html", fields{"Image": template.URL(plate.Src), "Caption": caption})
+				if err != nil {
+					return "", err
+				}
+				break
+			}
+		}
+		opener, err := r.render("book/opener.html", fields{"Name": p.Name, "Period": date(p.Born) + " to " + date(p.Died), "Scene": photo, "Caption": caption})
+		if err != nil {
+			return "", err
+		}
+		pages = append(pages, opener)
+	}
+	breaks := entryBreaks(a)
+	for i, p := range people {
 		var parents []string
 		for _, id := range p.Parents {
 			if name := names[id]; name != "" {
@@ -101,28 +197,85 @@ func (r renderer) book(a archive.Archive) (template.HTML, error) {
 		if len(parents) != 0 {
 			line = "Parents: " + strings.Join(parents, " and ")
 		}
-		content, err := r.render("book/person.html", fields{
-			"Name": p.Name, "Born": date(p.Born), "Died": date(p.Died),
-			"Story": p.Story(r.voice), "Parents": line, "Source": p.Source,
+		tmpl, quote := "book/entry.html", ""
+		var chart template.HTML
+		var detail string
+		if i == 0 {
+			tmpl = "book/person.html"
+			if p.Quote != nil {
+				quote = p.Quote.EN
+			}
+			for _, plate := range a.Plates {
+				if plate.Role == "chart" && utf8.RuneCountInString(p.Story(r.voice)+quote+p.Source+line) <= 600 {
+					detail = "Chart detail · " + plate.Caption.EN
+					chart, err = r.render("book/photo.html", fields{"Image": template.URL(plate.Src), "Caption": detail})
+					if err != nil {
+						return "", err
+					}
+					break
+				}
+			}
+		}
+		content, err := r.render(tmpl, fields{
+			"ID": p.ID, "Name": p.Name, "Born": date(p.Born), "Died": date(p.Died), "Chart": chart, "Detail": detail,
+			"Story": p.Story(r.voice), "Parents": line, "Source": p.Source, "Quote": quote,
 		})
 		if err != nil {
 			return "", err
 		}
-		pages = append(pages, content)
+		if breaks[i] {
+			pages = append(pages, content)
+		} else {
+			pages[len(pages)-1] += content
+		}
 	}
-	for _, plate := range a.Plates {
+	for i, chapter := range a.Chapters {
+		var photo template.HTML
+		var refs []string
+		caption := ""
+		for _, index := range chapter.Plates {
+			refs = append(refs, fmt.Sprintf("Plate %02d", index+1))
+			if photo == "" {
+				p := a.Plates[index]
+				caption = p.Caption.EN
+				photo, err = r.render("book/photo.html", fields{"Image": template.URL(p.Src), "Caption": caption})
+				if err != nil {
+					return "", err
+				}
+			}
+		}
+		page, err := r.render("book/chapter.html", fields{"Number": i + 2, "Title": chapter.Title.EN, "Body": chapter.Body.EN,
+			"Photo": photo, "Caption": caption, "References": strings.Join(refs, " · ")})
+		if err != nil {
+			return "", err
+		}
+		pages = append(pages, page)
+	}
+	for i, plate := range a.Plates {
 		var notes strings.Builder
-		for _, box := range plate.Boxes {
-			fmt.Fprintf(&notes, "<p>%s</p>", template.HTMLEscapeString(box.Text.EN))
+		var linked []string
+		for _, id := range plate.Subjects {
+			linked = append(linked, fmt.Sprintf(`<a href="#%s">%s</a>`, id, template.HTMLEscapeString(names[id])))
+		}
+		for j, box := range plate.Boxes {
+			fmt.Fprintf(&notes, "<p><b>%d.</b> %s</p>", j+1, template.HTMLEscapeString(box.Text.EN))
+		}
+		mat, err := r.mat(plate)
+		if err != nil {
+			return "", err
 		}
 		content, err := r.render("book/plate.html", fields{
-			"Image": template.URL(plate.Src), "Caption": plate.Caption.EN, "Notes": template.HTML(notes.String()),
+			"Number": fmt.Sprintf("%02d", i+1), "Mat": mat, "Caption": plate.Caption.EN, "Notes": template.HTML(notes.String()), "Subjects": template.HTML(strings.Join(linked, " · ")),
 		})
 		if err != nil {
 			return "", err
 		}
 		pages = append(pages, content)
 	}
+	return r.sheets(a, pages, edition, "en", "book/print.css")
+}
+
+func (r renderer) sheets(a archive.Archive, pages []template.HTML, edition, lang string, styles ...string) (template.HTML, error) {
 	var sheets strings.Builder
 	for i, content := range pages {
 		header := a.Title.EN
@@ -142,8 +295,8 @@ func (r renderer) book(a archive.Archive) (template.HTML, error) {
 		return "", err
 	}
 	return r.layout("book/book.html", a, fields{
-		"Pages": template.HTML(sheets.String()), "Measure": template.JS(measure),
-	}, "book/print.css")
+		"Pages": template.HTML(sheets.String()), "Measure": template.JS(measure), "Lang": lang,
+	}, styles...)
 }
 
 const street = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer"
@@ -188,16 +341,27 @@ func (r renderer) atlas(a archive.Archive) (template.HTML, error) {
 		return "", err
 	}
 	var stops strings.Builder
-	for _, p := range a.Places {
+	for i, p := range a.Places {
 		note := ""
 		if p.Note != nil {
 			note = p.Note.EN
 		}
-		stop, err := r.render("atlas/stop.html", fields{"Name": p.Name.EN, "Lat": p.Lat, "Lon": p.Lon, "Note": note, "Tile": tile(p)})
+		stop, err := r.render("atlas/stop.html", fields{"Name": p.Name.EN, "Lat": p.Lat, "Lon": p.Lon, "Note": note, "Tile": tile(p),
+			"Number": fmt.Sprintf("%02d", i+1), "Day": max(1, p.Day), "Region": p.Region})
 		if err != nil {
 			return "", err
 		}
 		stops.WriteString(string(stop))
 	}
-	return r.layout("atlas/atlas.html", a, fields{"Route": route, "Stops": template.HTML(stops.String()), "Street": street})
+	var photo template.HTML
+	for _, plate := range a.Plates {
+		if plate.Role == "scene" {
+			photo, err = r.render("book/photo.html", fields{"Image": template.URL(plate.Src), "Caption": plate.Caption.EN})
+			if err != nil {
+				return "", err
+			}
+			break
+		}
+	}
+	return r.layout("atlas/atlas.html", a, fields{"Route": route, "Stops": template.HTML(stops.String()), "Street": street, "Photo": photo}, "atlas/atlas.css")
 }

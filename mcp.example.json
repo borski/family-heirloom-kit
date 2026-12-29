@@ -9,6 +9,7 @@
       "nara-catalog": {
         "type": "local",
         "command": ["uvx", "nara-catalog-mcp"],
+        "environment": { "NARA_API_KEY": "{env:NARA_API_KEY}" },
         "disabled": true
       },
       "norway-archives": {

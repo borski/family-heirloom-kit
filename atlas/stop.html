@@ -1,2 +1,7 @@
-<li><strong>{{.Name}}</strong> · {{.Lat}}, {{.Lon}}
-<br>{{.Note}} <a class="screen" href="{{.Tile}}" rel="noreferrer">Street map tile (online)</a></li>
+<li data-lat="{{.Lat}}" data-lon="{{.Lon}}" data-region="{{.Region}}" data-day="{{.Day}}">
+  <div class="day folio">Day {{.Day}} · {{.Region}}</div>
+  <div class="stop"><b>{{.Number}}</b><div>
+    <button class="place">{{.Name}}</button><p>{{.Note}}</p>
+    <small>{{.Lat}}, {{.Lon}} · <a class="screen" href="{{.Tile}}" rel="noreferrer">Street tile (online)</a></small>
+  </div></div>
+</li>

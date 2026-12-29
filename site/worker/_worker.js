@@ -73,7 +73,7 @@ export default {
       result.headers.set('Referrer-Policy', 'no-referrer')
       result.headers.set('X-Content-Type-Options', 'nosniff')
       result.headers.set('Content-Security-Policy', [
-        "default-src 'self'", "img-src 'self' data:", "style-src 'self' 'unsafe-inline'",
+        "default-src 'self'", "img-src 'self' data:" + (url.pathname.endsWith('/atlas.html') ? ' https://server.arcgisonline.com' : ''), "style-src 'self' 'unsafe-inline'",
         "object-src 'none'", "base-uri 'none'", "frame-ancestors 'none'"
       ].join('\x3b '))
       return result

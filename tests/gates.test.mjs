@@ -26,10 +26,12 @@ test('redaction is deterministic and drops contact fields, private media and unk
   expect(first.people[0].bio.en).toBe('[private] kept a [private]')
   expect(first.people.at(-1)).toEqual({ id: 'p14', parents: ['p12'], living: true, name: 'Living', sex: 'U' })
   expect(first.people.at(-2).living).toBe(true)
-  expect(first.plates).toHaveLength(1)
+  expect(first.plates).toHaveLength(demo.plates.length - 1)
+  expect(() => assertCleanZeroLeak('A chart', source)).not.toThrow()
+  expect(() => assertCleanZeroLeak('New York Bay and Harbor, 1910', source)).toThrow()
   expect(first.plates[0].boxes[0].text).toBe('[private]')
   expect(first.places[0].note).toBe('[private]')
-  expect(first.places).toHaveLength(2)
+  expect(first.places).toHaveLength(demo.places.length - 1)
   expect(() => assertCleanZeroLeak('Born in 1969.', source)).toThrow()
   expect(hidden.name).toBe('Demo Lark')
   expect(() => assertCleanZeroLeak({ nested: [{ 'DEMO Finch': 1 }] }, source)).toThrow()
@@ -38,7 +40,7 @@ test('redaction is deterministic and drops contact fields, private media and unk
 })
 
 test('PNG metadata and trailers are removed without changing pixels', () => {
-  const original = readFileSync(new URL('../examples/demo-family/inlet.png', import.meta.url))
+  const original = readFileSync(new URL('../examples/demo-family/manifest.png', import.meta.url))
   const payload = Buffer.from('eXIfGPSLatitude')
   const chunk = Buffer.alloc(payload.length + 8)
   chunk.writeUInt32BE(payload.length - 4)
@@ -77,6 +79,7 @@ test('narrator and prose checks reject mixed voice, punctuation, research terms 
 
 test('GEDCOM is connected, redacted and round-trips through the 5.5.1 subset', () => {
   const text = exportGedcom(demo)
+  expect(text).toContain('1 NAME Eva /Álvarez/\r\n')
   expect(text.match(/1 NAME Living\r\n1 SEX U/g)).toHaveLength(2)
   expect(text.match(/1 DEAT/g)).toHaveLength(12)
   expect(text).not.toMatch(/Demo (Finch|Lark)|1964|1969/)
@@ -89,6 +92,28 @@ test('GEDCOM is connected, redacted and round-trips through the 5.5.1 subset', (
   expect(() => exportGedcom(extra)).toThrow(/Disconnected/)
   extra.people[0].parents = ['a']
   expect(() => validate(extra)).toThrow(/cycle/)
+})
+
+test('childless spouses are reciprocal and strict nested fields cannot disappear silently', () => {
+  const source = { title: 'One family', people: [
+    { id: 'a', name: 'Eva Álvarez', living: false, spouses: ['b'] },
+    { id: 'b', name: 'Rui Cruz', living: false, spouses: ['a'] }
+  ] }
+  const ged = exportGedcom(source)
+  expect(ged.match(/1 FAMS /g)).toHaveLength(2)
+  expect(ged.match(/@ FAM\r\n/g)).toHaveLength(1)
+  expect(exportGedcom(fromGedcom(ged))).toBe(ged)
+  for (const key of ['people', 'places', 'plates', 'chapters']) {
+    const invalid = structuredClone(demo)
+    invalid[key][0].typo = true
+    expect(() => validate(invalid)).toThrow()
+  }
+  const invalid = structuredClone(demo)
+  invalid.plates[0].boxes[0].typo = true
+  expect(() => validate(invalid)).toThrow()
+  const reviewed = structuredClone(demo)
+  reviewed.plates.at(-1).subjects = ['m']
+  expect(redact(reviewed).chapters[0].plates).toEqual([])
 })
 
 test('import treats missing death evidence and approximate dates as private', () => {

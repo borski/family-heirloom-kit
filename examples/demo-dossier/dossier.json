@@ -1,0 +1,54 @@
+{
+  "archive": {
+    "title": "Eva Álvarez",
+    "people": [
+      { "id": "subject", "name": "Eva Álvarez", "living": false, "born": 1932, "died": 2014,
+        "bio": "Eva kept a ferry ledger and mended canvas beside the water. Her notebook records the last crossing in blue pencil." }
+    ],
+    "plates": [
+      { "file": "portrait-a.jpg", "role": "portrait", "caption": "Illustration: Julia Jackson, by Julia Margaret Cameron", "approved": true },
+      { "file": "manifest.png", "role": "scan", "approved": true,
+        "caption": "Carpathia, 1912",
+        "boxes": [{ "rect": [15, 10.5, 23, 4.4], "text": "S.S. Carpathia." }] },
+      { "file": "harbor.jpg", "role": "chart", "approved": true,
+        "caption": "New York Bay and Harbor, 1910",
+        "boxes": [{ "rect": [23, 7.6, 26, 6.2], "text": { "en": "Coast Chart No. 120.", "es": "Carta costera n.º 120." } }] }
+    ]
+  },
+  "editions": {
+    "en": {
+      "approved": true,
+      "title": "In remembrance",
+      "summary": "Ferry clerk · New York Harbor · Fictional study",
+      "life": "A life by the water",
+      "biography": "Eva kept a ferry ledger and mended canvas beside the water. Her notebook records the last crossing in blue pencil. Only the ledger and the notebook support this fictional biography. The historical images illustrate a period, not her identity.",
+      "timeline": [["1932", "Born near the harbor"], ["1951", "First entry in the ferry ledger"], ["2014", "Burial entered in the local register"]],
+      "records": ["The ship’s name sits above the columns. This 1912 example predates Eva’s birth.", "The heading names New York Bay and Harbor."],
+      "locator": "The burial register",
+      "locations": [["Cemetery", "Lantern Reach Memorial Ground (fictional)"], ["Plot", "East court, section C, row 4, grave 12"], ["Repository", "Lantern Reach Archive, burial registers"], ["Reference", "Volume 9, folio 34, entry 212"]],
+      "sources": "Sources and questions",
+      "citations": ["Fictional ferry ledger, folio 3. Blue notebook, leaf 4. Burial register, volume 9, entry 212.", "Illustrations: Julia Jackson by Julia Margaret Cameron. U.S. National Archives, T715, roll 1883, page 123A. U.S. Coast Survey, chart 120, 1910."],
+      "questions": "Open questions",
+      "questionsText": "The ledger skips one winter. Check the winter roster and the clerk’s index for an alternate spelling.",
+      "request": "Request for a certified entry",
+      "letter": "Dear Registrar,\n\nPlease confirm the burial entry for Eva Álvarez (1932 to 2014) in the Lantern Reach burial registers, volume 9, folio 34, entry 212. Please include the full page, its heading and any marginal notes in a digital copy, if permitted.\n\nPlease let me know the cost and any proof of kinship required before processing the request. If the entry is missing, please specify which volumes and indexes were checked.\n\nWith thanks,\nThe family researcher"
+    },
+    "es": {
+      "approved": true,
+      "title": "En memoria",
+      "summary": "Empleada del ferry · Nueva York · Ejemplo ficticio",
+      "life": "Una vida junto al agua",
+      "biography": "Eva llevaba el libro del ferry y remendaba lonas junto al agua. Anotó la última travesía en su cuaderno con lápiz azul. Esta biografía ficticia se basa en el libro y el cuaderno. Las imágenes ilustran la época, no su identidad.",
+      "timeline": [["1932", "Nació cerca del puerto"], ["1951", "Primera anotación en el libro del ferry"], ["2014", "Inscripción en el registro de entierros"]],
+      "records": ["El nombre del buque aparece sobre las columnas. Este ejemplo de 1912 es anterior al nacimiento de Eva.", "El título identifica la bahía y el puerto de Nueva York."],
+      "locator": "El registro de entierros",
+      "locations": [["Cementerio", "Lantern Reach Memorial Ground (ficticio)"], ["Sepultura", "Patio este, sección C, fila 4, tumba 12"], ["Archivo", "Archivo de Lantern Reach, entierros"], ["Referencia", "Tomo 9, folio 34, asiento 212"]],
+      "sources": "Fuentes y preguntas",
+      "citations": ["Libro ficticio del ferry, folio 3. Cuaderno azul, hoja 4. Registro de entierros, tomo 9, asiento 212.", "Ilustraciones: Julia Jackson por Julia Margaret Cameron. Archivos Nacionales de EE. UU., T715, rollo 1883, página 123A. Carta costera 120, 1910."],
+      "questions": "Preguntas pendientes",
+      "questionsText": "Falta un invierno en el libro. Consultar la lista de turnos y el índice para comprobar otras grafías.",
+      "request": "Solicitud de certificación",
+      "letter": "A la atención del Registro:\n\nSolicito la confirmación del entierro de Eva Álvarez (1932 a 2014) en el registro de Lantern Reach, tomo 9, folio 34, asiento 212. Si está permitido, les agradecería una copia digital de la página completa con el encabezado y las notas marginales.\n\nLes ruego que me indiquen el coste y los requisitos de parentesco antes de tramitar la petición. Si no aparece el asiento, indiquen los tomos e índices consultados.\n\nAtentamente,\nEl equipo familiar"
+    }
+  }
+}

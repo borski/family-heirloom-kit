@@ -16,8 +16,8 @@ import (
 )
 
 const Usage = `tk add TITLE | list | claim ID [AGENT] | release ID [AGENT] | done ID [AGENT]
-tk post CHANNEL [AGENT] MESSAGE | read CHANNEL
-Channels: #breakthroughs, #dead-ends, #needs-blind-read`
+  tk post CHANNEL [AGENT] MESSAGE | read CHANNEL
+  Channels: #breakthroughs, #dead-ends, #needs-blind-read`
 
 func open(dir string) (*sql.DB, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {

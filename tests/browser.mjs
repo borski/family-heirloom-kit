@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { build } from '../site/build.mjs'
@@ -16,10 +16,75 @@ function exercise() {
     field.value = value
     field.dispatchEvent(new Event('change'))
   }
+  function checkFan(size) {
+    const chart = $('.fan')
+    check(chart.querySelectorAll('a').length === size, 'fan branches')
+    const box = chart.getBBox()
+    const view = chart.viewBox.baseVal
+    check(box.x >= view.x && box.y >= view.y && box.x + box.width <= view.x + view.width &&
+      box.y + box.height <= view.y + view.height, 'fan clipping')
+  }
+  function checkPins(pins) {
+    const markers = pins.map(pin => pin.transform.baseVal.getItem(0).matrix)
+    check(markers.every(({ e, f }, i) => e >= 18 && e <= 702 && f >= 18 && f <= 362 &&
+      markers.slice(i + 1).every(p => Math.hypot(e - p.e, f - p.f) >= 36)), 'distinct markers')
+  }
   try {
+    if ($('#layer')) {
+      check($('#land').getAttribute('d').length > 10000 && !$('#tiles image'), 'offline land')
+      check($('#layer').options.length === 4, 'tile options')
+      const pins = [...document.querySelectorAll('#pins g')]
+      check(pins.length === 6, 'itinerary pins')
+      checkPins(pins)
+      // Inspect tile selection without ever sending a location to a map provider.
+      const set = SVGImageElement.prototype.setAttribute
+      const requests = []
+      SVGImageElement.prototype.setAttribute = function (name, value) {
+        if (name === 'href') requests.push(value)
+        else set.call(this, name, value)
+      }
+      for (const layer of ['World_Street_Map', 'World_Topo_Map', 'World_Imagery']) {
+        requests.length = 0
+        change('#layer', layer)
+        const prefix = `https://server.arcgisonline.com/ArcGIS/rest/services/${layer}/MapServer/tile/`
+        check(requests.length && requests.every(url => url.startsWith(prefix)), 'selected tiles')
+        window.dispatchEvent(new Event('beforeprint'))
+        check(!$('#tiles image') && $('#land').getAttribute('d') === coastline, 'offline print')
+        window.dispatchEvent(new Event('afterprint'))
+        $('#tiles image').dispatchEvent(new Event('error'))
+        check($('#layer').value === '' && $('#land').getAttribute('d') === coastline, 'tile fallback')
+      }
+      SVGImageElement.prototype.setAttribute = set
+      change('#day', '2')
+      check(document.querySelectorAll('li:not([hidden])').length === 2, 'driving days')
+      change('#region', 'Biscay')
+      check($('#count').textContent === 'No matching stops', 'empty region')
+      change('#day', '')
+      $('#search').value = 'getxo'
+      $('#search').dispatchEvent(new Event('input'))
+      check($('#count').textContent === '1 stop' && $('li.selected .place').textContent === 'Getxo', 'place search')
+      check(document.documentElement.scrollWidth <= innerWidth, 'atlas horizontal overflow')
+      // Check coincident stops and adjacent clusters near the map's edge.
+      visible = Array.from({ length: 100 }, () => ({ pin: pins[0].cloneNode(true) }))
+      spider(visible.map((_, i) => [105 + (i % 3) * 2, 62.5 + (i % 2) * 2]))
+      checkPins(visible.map(stop => stop.pin))
+      document.body.dataset.result = 'pass'
+      return
+    }
     check(document.querySelectorAll('.horizon').length === 12, 'dates')
-    check(document.querySelectorAll('.fan a').length === 10, 'chart')
+    checkFan(10)
     check(!$('#page').textContent.includes('Demo Finch'), 'privacy')
+    check($('.chapter h2').textContent === 'A trunk at the landing' && $('.chapter img').naturalWidth, 'chapter')
+    check($('.chapter .folio').textContent === 'Chapter 02', 'book chapter numbering')
+    check($('.globe-host').dataset.mode === (innerWidth < 600 ? 'map' : 'globe'), 'WebGL or fallback')
+    change('#fly', '4')
+    check($('[data-pin="4"]').getAttribute('aria-pressed') === 'true' && $('#place-note').textContent.includes('ferry'), 'flight')
+    change('#person', 'p2')
+    change('#target', 'p3')
+    check($('#route').textContent.includes('Spouse') && $('#route').textContent.includes('Not assessed'), 'spouse')
+    $('#reset').click()
+    change('#target', 'p8')
+    check($('.weak').textContent.includes('Uncertain'), 'weakest link')
     change('#theme', 'vilna-press')
     check(document.documentElement.dataset.theme === 'vilna-press', 'theme')
     $('#language').click()
@@ -30,9 +95,26 @@ function exercise() {
     change('#target', 'p8')
     check(document.querySelectorAll('#route li').length === 4, 'path')
     $('[data-box="1"]').click()
-    check($('.notes').textContent.includes('Rafael'), 'plate')
+    check($('.notes').textContent.includes('residencia permanente'), 'plate')
+    $('[data-pick="1"]').click()
+    check($('.notes').textContent.includes('Carta costera'), 'second plate')
+    $('#gallery a[href="#p12"]').click()
+    check($('#selected').textContent === 'Hugo Álvarez', 'linked plate subject')
+    $('[data-pick="0"]').click()
     check([...document.images].every(img => img.naturalWidth > 0), 'unreadable plate')
     check(document.documentElement.scrollWidth <= innerWidth, 'horizontal overflow')
+    check(!$('#intake') && typeof window.mountIntake === 'function', 'offline intake')
+    for (const width of [0, 1, 2]) {
+      // A root alone, a single deep line and a full six-generation fan.
+      for (let i = 0; i < 127; i++) {
+        const id = `g${i}`
+        const parents = i < 63 ? [`g${2 * i + 1}`, `g${2 * i + 2}`].slice(0, width) : []
+        byId.set(id, { id, name: 'LongGivenName', parents })
+      }
+      current = 'g0'
+      $('.fan').outerHTML = fan()
+      checkFan([0, 6, 126][width])
+    }
     document.body.dataset.result = 'pass'
   } catch (error) {
     document.body.dataset.result = error.message
@@ -42,15 +124,27 @@ function exercise() {
 const dir = mkdtempSync(join(root, '.checks-browser-'))
 try {
   await build(options(['--out', dir, '--theme', 'nordic-clay', '--voice', 'personal', '--pdf']))
-  const path = join(dir, 'index.html')
-  const original = readFileSync(path, 'utf8')
-  writeFileSync(path, original.replace('</body>', `<script>window.addEventListener('load', ${exercise})</script></body>`))
-  for (const width of [390, 1280]) {
-    const dom = chrome([`--window-size=${width},960`, '--virtual-time-budget=1500', '--dump-dom', pathToFileURL(path).href])
-    const result = dom.match(/<body data-result="([^"]*)"/)?.[1]
-    if (result !== 'pass') throw new Error(`Viewer at ${width}px: ${result ?? 'no result'}`)
+  for (const file of readdirSync(dir)) {
+    if ((statSync(join(dir, file)).mode & 0o777) !== 0o600) throw new Error(`Permissions on ${file}`)
   }
-  console.log('Viewer interactions, measured layout and Letter PDF passed')
+  for (const file of ['index.html', 'atlas.html']) {
+    const path = join(dir, file)
+    const original = readFileSync(path, 'utf8')
+    writeFileSync(path, original.replace('</body>', `<script>window.addEventListener('load', ${exercise})</script></body>`))
+    for (const width of [390, 1280]) {
+      const gpu = width === 390 ? ['--disable-webgl'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']
+      const dom = chrome([...gpu, `--window-size=${width},960`, '--virtual-time-budget=1500', '--dump-dom', pathToFileURL(path).href])
+      const result = dom.match(/<body data-result="([^"]*)"/)?.[1]
+      if (result !== 'pass') throw new Error(`${file} at ${width}px: ${result ?? 'no result'}`)
+    }
+  }
+  const path = join(dir, 'index.html')
+  const mono = readFileSync(path, 'utf8').replace(/"es":/g, '"untranslated":')
+    .replace(/<script>window.addEventListener\('load', [\s\S]*?<\/script>/, '')
+  writeFileSync(path, mono)
+  const dom = chrome(['--disable-webgl', '--dump-dom', pathToFileURL(path).href])
+  if (!dom.includes('id="person"') || dom.includes('id="language"')) throw new Error('Monolingual viewer')
+  console.log('Globe, fallback, viewer, atlas, modes, measured layout and Letter PDF passed')
 } finally {
   rmSync(dir, { recursive: true, force: true })
 }

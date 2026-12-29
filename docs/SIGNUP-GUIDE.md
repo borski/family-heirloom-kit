@@ -55,7 +55,10 @@ longer. There's no reason to register for all of these.
    **read-only** key. The default limit is **10,000 queries per month**.
    Read [NARA's instructions](https://github.com/usnationalarchives/Catalog-API)
    and [terms](https://www.archives.gov/research/catalog/help/api) first.
-   Don't share a key, scrape the catalog or cache API responses.
+   The [Catalog connector](https://pypi.org/project/nara-catalog-mcp/)
+   reads `NARA_API_KEY` from the environment. The disabled example uses a
+   reference, never a literal key. Don't share it, scrape the catalog or
+   cache API responses.
 4. [FamilySearch](https://familysearch.org/). Choose **Sign Up** and
    [activate your free account](https://articles.familysearch.org/hc/en-us/articles/40775793272219).
    Use it yourself to check a record. **Never automate or scrape

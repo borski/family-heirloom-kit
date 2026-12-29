@@ -29,8 +29,8 @@ func TestRecursiveRedaction(t *testing.T) {
 		"title":"A blue pin", "privateTerms":["blue pin"],
 		"people":[
 			{"id":"internal","name":"Bo","living":false,"bio":{"en":"SEA   BIRD held a pin.","es":"Demo Finch"}},
-			{"id":"child","name":"Demo Finch","sex":"M","living":true,"born":1964,"aliases":["Sea Bird"],
-			 "parents":["internal"],"extra":{"contact":{"email":"secret@example.invalid"}}}
+			{"id":"child","name":"Demo Finch","sex":"M","living":true,"born":1964,"aliases":["Sea Bird","secret@example.invalid"],
+			 "parents":["internal"]}
 		],
 		"plates":[{"file":"image.png","approved":true,"caption":"The pin",
 			"boxes":[{"rect":[10,10,20,20],"text":"secret@example.invalid"},{"rect":[1,2,3,4],"text":"Hidden","private":true}]}],
@@ -69,6 +69,57 @@ func TestRecursiveRedaction(t *testing.T) {
 	}
 }
 
+func TestSpousesAndChapters(t *testing.T) {
+	data := []byte(`{"title":"Household","people":[{"id":"a","name":"Eve Vera","living":false,"spouses":["b"]},{"id":"b","name":"Ben Lake","living":false,"spouses":["a"]}],"chapters":[{"id":"one","title":"Home","body":"The landing."}]}`)
+	a, err := Read(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ged, err := a.GEDCOM()
+	if err != nil || bytes.Count(ged, []byte("@ FAM\r\n")) != 1 || !bytes.Contains(ged, []byte("1 NAME Eve /Vera/\r\n")) {
+		t.Fatalf("bad spouse export: %v", err)
+	}
+	other, err := ImportGEDCOM(ged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := Read(other)
+	if err != nil || b.ValidateGEDCOM(ged) != nil {
+		t.Fatal("childless family did not round trip", err)
+	}
+	for _, invalid := range []string{`"spouses":["a"]`, `"spouses":["unknown"]`, `"spouse":["b"]`} {
+		if _, err := Read(bytes.Replace(data, []byte(`"spouses":["b"]`), []byte(invalid), 1)); err == nil {
+			t.Fatal("accepted invalid spouse")
+		}
+	}
+}
+
+func TestNestedSchemaAndApprovedPlateReferences(t *testing.T) {
+	data, err := kit.Defaults.ReadFile("examples/demo-family/archive.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"name", "file", "rect", "lat", "body", "en"} {
+		old := []byte(`"` + key + `":`)
+		if _, err := Read(bytes.Replace(data, old, append([]byte(`"typo":true,`), old...), 1)); err == nil {
+			t.Fatal("accepted an unknown nested property by", key)
+		}
+	}
+	changed := bytes.Replace(data, []byte(`"file": "baggage.jpg"`), []byte(`"file": "baggage.jpg", "subjects":["m"]`), 1)
+	a, err := Read(changed)
+	if err != nil || len(a.Chapters[0].Plates) != 0 || len(a.Plates) != 5 {
+		t.Fatal("chapter exposed a plate with a living subject", err)
+	}
+	if _, err := Read(bytes.Replace(data, []byte(`["baggage.jpg"]`), []byte(`["unknown.jpg"]`), 1)); err == nil {
+		t.Fatal("accepted an unknown chapter plate")
+	}
+	changed = bytes.Replace(data, []byte(`"role": "chart"`), []byte(`"role": "chart", "private": true`), 1)
+	a, err = Read(changed)
+	if err != nil || len(a.Plates) != 5 || a.Check("A chart") != nil || a.Check("New York Bay and Harbor, 1910") == nil {
+		t.Fatal("a hidden plate must withhold the caption, not blacklist its subject IDs or role", err)
+	}
+}
+
 func TestProse(t *testing.T) {
 	a := demo(t)
 	for _, voice := range []string{"personal", "chronicle"} {
@@ -97,7 +148,8 @@ func TestGEDCOMRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Count(ged, []byte("1 NAME Living\r\n1 SEX U")) != 2 || bytes.Count(ged, []byte("1 DEAT")) != 12 {
+	if !bytes.Contains(ged, []byte("1 NAME Eva /Álvarez/\r\n")) ||
+		bytes.Count(ged, []byte("1 NAME Living\r\n1 SEX U")) != 2 || bytes.Count(ged, []byte("1 DEAT")) != 12 {
 		t.Fatal("incorrect placeholder or deceased count")
 	}
 	data, err := ImportGEDCOM(ged)

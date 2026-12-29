@@ -82,7 +82,7 @@ func ImportVault(dir string) ([]byte, error) {
 		if fields["private"] != "" && fields["private"] != "false" {
 			p["private"] = true
 		}
-		for _, k := range []string{"sex", "bio", "personal", "source"} {
+		for _, k := range []string{"sex", "bio", "personal", "source", "quote", "parentEvidence"} {
 			if fields[k] != "" {
 				p[k] = fields[k]
 			}
@@ -96,13 +96,15 @@ func ImportVault(dir string) ([]byte, error) {
 				p[k] = n
 			}
 		}
-		parents := []string{}
-		for id := range strings.SplitSeq(strings.Trim(fields["parents"], "[]"), ",") {
-			if id = strings.TrimSpace(id); id != "" {
-				parents = append(parents, id)
+		for _, key := range []string{"parents", "spouses"} {
+			ids := []string{}
+			for id := range strings.SplitSeq(strings.Trim(fields[key], "[]"), ",") {
+				if id = strings.TrimSpace(id); id != "" {
+					ids = append(ids, id)
+				}
 			}
+			p[key] = ids
 		}
-		p["parents"] = parents
 		people = append(people, p)
 		return nil
 	})

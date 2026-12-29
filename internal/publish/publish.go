@@ -28,7 +28,7 @@ type Options struct {
 	Strip, Write      bool
 }
 
-var outputs = []string{"index.html", "full.html", "book.html", "book.pdf", "atlas.html", "family.ged", "viewer.js", "_worker.js"}
+var outputs = []string{"index.html", "full.html", "book.html", "book.pdf", "atlas.html", "atlas.js", "family.ged", "viewer.js", "globe.js", "_worker.js"}
 
 func existing(out string) ([]string, error) {
 	info, err := os.Lstat(out)
@@ -54,22 +54,27 @@ func existing(out string) ([]string, error) {
 
 func images(a archive.Archive, dir string, verify, strip bool) ([]string, error) {
 	src := make([]string, len(a.Plates))
+	var issues []error
 	for i := range a.Plates {
 		name := filepath.Join(dir, a.PlateFile(i))
 		b, err := safeio.Read(name)
 		if err != nil {
-			return nil, err
+			issues = append(issues, fmt.Errorf("%s: %w", a.PlateFile(i), err))
+			continue
 		}
 		clean, err := imagegate.Strip(b)
 		if err != nil {
-			return nil, err
+			issues = append(issues, fmt.Errorf("%s: %w", a.PlateFile(i), err))
+			continue
 		}
 		if verify && !bytes.Equal(b, clean) {
 			if !strip {
-				return nil, fmt.Errorf("plate %d has metadata or trailing bytes, use --strip on approved copies", i+1)
+				issues = append(issues, fmt.Errorf("%s: metadata or trailing bytes, use --strip on approved copies", a.PlateFile(i)))
+				continue
 			}
 			if err := safeio.Replace(name, clean); err != nil {
-				return nil, err
+				issues = append(issues, fmt.Errorf("%s: %w", a.PlateFile(i), err))
+				continue
 			}
 		}
 		kind := "png"
@@ -78,7 +83,7 @@ func images(a archive.Archive, dir string, verify, strip bool) ([]string, error)
 		}
 		src[i] = "data:image/" + kind + "\x3bbase64," + base64.StdEncoding.EncodeToString(clean)
 	}
-	return src, nil
+	return src, errors.Join(issues...)
 }
 
 var viewerData = regexp.MustCompile(`(?is)<script\b[^>]*\bid\s*=\s*["']archive["'][^>]*>(.*?)</script\s*>`)
@@ -101,7 +106,17 @@ func checkText(a archive.Archive, name string, data []byte) error {
 }
 
 func pageCount(a archive.Archive) int {
-	return 1 + len(a.Viewer(false).People) + len(a.Plates)
+	breaks := entryBreaks(a)
+	count := 1 + len(a.Plates) + len(a.Chapters)
+	if len(breaks) > 0 {
+		count++
+	}
+	for _, start := range breaks {
+		if start {
+			count++
+		}
+	}
+	return count
 }
 
 func (o Options) gates(a archive.Archive, input, out, cmd string, files []string) (archive.Archive, []byte, error) {
@@ -237,7 +252,26 @@ func Run(cmd string, o Options) error {
 		}
 		return os.WriteFile(filepath.Join(stage, name), data, 0600)
 	}
+	bundle := func(name string, sources ...string) error {
+		var js bytes.Buffer
+		for _, source := range sources {
+			data, err := l.Read(source)
+			if err != nil {
+				return err
+			}
+			if strings.HasSuffix(source, ".LICENSE") {
+				fmt.Fprintf(&js, "/*\n%s*/\n", data)
+			} else {
+				js.Write(data)
+				js.WriteByte('\n')
+			}
+		}
+		return write(name, js.Bytes())
+	}
 	if cmd == "build" {
+		if err := bundle("globe.js", "site/vendor/three.LICENSE", "site/vendor/three.min.js", "site/vendor/land.js", "site/globe.js"); err != nil {
+			return err
+		}
 		for _, name := range []string{"index.html", "full.html"} {
 			view, err := r.viewer(a, name == "full.html")
 			if err != nil {
@@ -247,20 +281,24 @@ func Run(cmd string, o Options) error {
 				return err
 			}
 		}
-		for _, asset := range []string{"site/viewer.js", "site/worker/_worker.js"} {
-			data, err := l.Read(asset)
-			if err != nil {
-				return err
-			}
-			if err := write(filepath.Base(asset), data); err != nil {
-				return err
-			}
+		if err := bundle("viewer.js", "site/intake.js", "site/viewer.js"); err != nil {
+			return err
+		}
+		worker, err := l.Read("site/worker/_worker.js")
+		if err != nil {
+			return err
+		}
+		if err := write("_worker.js", worker); err != nil {
+			return err
 		}
 		if err := write("family.ged", ged); err != nil {
 			return err
 		}
 	}
 	if cmd == "build" || cmd == "atlas" {
+		if err := bundle("atlas.js", "site/vendor/land.js", "atlas/atlas.js"); err != nil {
+			return err
+		}
 		atlas, err := r.atlas(a)
 		if err != nil {
 			return err

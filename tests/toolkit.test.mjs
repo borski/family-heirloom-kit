@@ -76,7 +76,11 @@ test('all three themes build offline outputs and a US Letter book with both voic
       expect(html).not.toMatch(/Demo (Finch|Lark)|src="https?:/)
     }
     expect(text('book.html')).toContain(voice === 'personal' ? 'I found the' : 'Eva kept')
-    expect(auditHTML(text('book.html'))).toBe(15)
+    expect(auditHTML(text('book.html'))).toBe(14)
+    expect(text('book.html')).toContain('A trunk at the landing')
+    expect(text('book.html')).toContain('<a href="#p12">Hugo Álvarez</a>')
+    expect(text('book.html')).toContain('class="entry" id="p12"')
+    expect(text('book.html')).toContain('text-anchor="middle">3</text>')
     expect(() => auditHTML(text('book.html').replace('size: letter', 'size: a4'))).toThrow()
     expect(() => auditHTML(text('book.html').replace('Eva Álvarez', 'A'.repeat(2100)))).toThrow()
     expect(text('atlas.html')).toContain('World_Street_Map/MapServer/tile/')
@@ -85,6 +89,8 @@ test('all three themes build offline outputs and a US Letter book with both voic
     expect(text('index.html')).not.toContain('"living":true')
     expect(text('index.html')).not.toContain('I found the boathouse')
     expect(text('viewer.js')).toContain('shortestPath')
+    expect(text('viewer.js')).toContain("fetch('/upload'")
+    expect(readFileSync(join(root, 'site/viewer.js'), 'utf8')).not.toContain("fetch('/upload'")
     expect(text('_worker.js')).toContain('QUARANTINE')
     expect(text('family.ged')).toContain('0 TRLR')
   }
@@ -95,6 +101,7 @@ test('reviewed text cannot close the JSON script, unreviewed photos are never lo
   const source = structuredClone(demo)
   source.title = '</script><script>danger()</script>'
   source.plates = [{ file: 'missing.png', approved: false, caption: 'Not approved' }]
+  source.chapters = []
   writeFileSync(input, JSON.stringify(source))
   await build(options(['--input', input, '--out', file('site')]))
   expect(text('site/index.html')).not.toContain('<script>danger()')

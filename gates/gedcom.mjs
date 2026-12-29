@@ -11,13 +11,12 @@ function render(source) {
   if (!people.some(p => !p.living)) throw new Error('No deceased people to export')
   const byId = new Map(people.map((p, n) => [p.id, { ...p, ref: `@I${n + 1}@`, links: [] }]))
   const families = new Map()
-  for (const child of byId.values()) {
-    if (!child.parents.length) continue
-    const key = [...child.parents].sort().join(',')
+  function familyFor(ids) {
+    const key = [...ids].sort().join(',')
     if (!families.has(key)) {
       const ref = `@F${families.size + 1}@`
       const rows = [`0 ${ref} FAM`]
-      const parents = child.parents.map(id => byId.get(id))
+      const parents = ids.map(id => byId.get(id))
       const roles = new Set()
       for (const parent of parents) {
         const role = parent.sex === 'F' || (parent.sex === 'U' && parents.some(p => p.sex === 'M'))
@@ -29,14 +28,23 @@ function render(source) {
       }
       families.set(key, { ref, rows })
     }
-    const family = families.get(key)
+    return families.get(key)
+  }
+  for (const child of byId.values()) {
+    if (!child.parents.length) continue
+    const family = familyFor(child.parents)
     family.rows.push(`1 CHIL ${child.ref}`)
     child.links.push(`1 FAMC ${family.ref}`)
+  }
+  const ids = new Map(source.people.map((p, i) => [p.id, people[i].id]))
+  for (const p of source.people) {
+    for (const id of p.spouses ?? []) familyFor([ids.get(p.id), ids.get(id)])
   }
   const rows = [...header]
   for (const p of byId.values()) {
     if (/[\x00-\x1f@/]/.test(p.name) || p.name.length > 120) throw new Error('Unsafe GEDCOM name')
-    rows.push(`0 ${p.ref} INDI`, `1 NAME ${p.name}`, `1 SEX ${p.sex}`)
+    const name = p.living ? p.name : p.name.trim().replace(/ ([^ ]+)$/, ' /$1/')
+    rows.push(`0 ${p.ref} INDI`, `1 NAME ${name}`, `1 SEX ${p.sex}`)
     if (!p.living) {
       if (p.born) rows.push('1 BIRT', `2 DATE ${p.born}`)
       if (p.died) rows.push('1 DEAT', `2 DATE ${p.died}`)

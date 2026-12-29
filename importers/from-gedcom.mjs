@@ -52,6 +52,11 @@ export function fromGedcom(text) {
     for (const ref of [...family.parents, ...family.children]) {
       if (!people.has(ref)) throw new Error('Missing family member')
     }
+    if (family.parents.length === 2) {
+      const [a, b] = family.parents.map(ref => people.get(ref))
+      a.spouses ??= []
+      a.spouses.push(b.id)
+    }
     for (const ref of family.children) {
       const child = people.get(ref)
       if (child.parents.length) throw new Error('Review multiple parent families before import')

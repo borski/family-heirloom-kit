@@ -5,7 +5,8 @@ import { pathToFileURL } from 'node:url'
 export function auditHTML(html) {
   const sheets = [...html.matchAll(/<article class="sheet">([\s\S]*?)<\/article>/g)]
   if (!sheets.length || !/@page\s*\{\s*size:\s*letter/i.test(html) ||
-    !/\.sheet\s*\{\s*break-after:\s*page/.test(html) || !html.includes('height: 10in')) {
+    !/\.sheet\s*\{\s*break-after:\s*page/.test(html) || !html.includes('height: 11in') ||
+    !html.includes('width: 8.5in') || !html.includes('@page { margin: 0 }')) {
     throw new Error('Missing US Letter page geometry or breaks')
   }
   for (const [i, [, sheet]] of sheets.entries()) {
@@ -22,7 +23,7 @@ export function chrome(args) {
     || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
   if (!existsSync(executable)) throw new Error('Set CHROME_BIN to a Chromium executable')
   const result = Bun.spawnSync([executable, '--headless', '--disable-background-networking', '--disable-sync',
-    '--no-first-run', '--disable-extensions', ...args], { timeout: 30000 })
+    '--no-first-run', '--disable-extensions', '--host-resolver-rules=MAP * ~NOTFOUND', ...args], { timeout: 45000, maxBuffer: 64 * 1024 * 1024 })
   if (result.exitCode !== 0) throw new Error('Chromium could not complete the print check')
   return result.stdout.toString()
 }

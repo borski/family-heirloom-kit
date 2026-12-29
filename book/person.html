@@ -1,3 +1,9 @@
-<h2>{{.Name}}</h2><small>{{.Born}} to {{.Died}}</small>
-<p>{{.Story}}</p><p>{{.Parents}}</p>
-<small>{{.Source}}</small>
+<section class="biography" id="{{.ID}}">
+  <div class="kicker">{{.Born}} to {{.Died}}</div>
+  <h2>{{.Name}}</h2>
+  <div class="narrative"><p class="dropcap">{{.Story}}</p></div>
+  <blockquote>{{.Quote}}</blockquote>
+  <aside><div class="kicker">What the record says</div>
+    <p>{{.Parents}}</p><small>{{.Source}}</small></aside>
+  <figure class="detail">{{.Chart}}<figcaption>{{.Detail}}</figcaption></figure>
+</section>

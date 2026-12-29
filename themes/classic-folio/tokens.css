@@ -1,4 +1,8 @@
 [data-theme="classic-folio"] { --paper: #f8f7f2 }
+[data-theme="classic-folio"] { --cloth: #153c39 }
+[data-theme="classic-folio"] { --brass: #8b7953 }
+[data-theme="classic-folio"] { --gilt: #e0d3aa }
+[data-theme="classic-folio"] { --mat: #fefcf7 }
 [data-theme="classic-folio"] { --ink: #242c30 }
 [data-theme="classic-folio"] { --accent: #145957 }
 [data-theme="classic-folio"] { --rule: 1px solid #778e8b }

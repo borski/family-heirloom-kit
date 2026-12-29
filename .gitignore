@@ -17,3 +17,6 @@ node_modules/
 *.sqlite*
 archive.json
 !examples/demo-family/archive.json
+dossier.json
+!examples/demo-dossier/dossier.json
+/examples/demo-dossier/dist/

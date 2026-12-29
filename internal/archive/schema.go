@@ -135,16 +135,41 @@ func validate(data []byte) (object, error) {
 		return true
 	}
 	for id := range byID {
+		for _, spouse := range list(byID[id]["spouses"]) {
+			if spouse == id || byID[spouse.(string)] == nil {
+				return nil, errors.New("invalid spouse reference")
+			}
+		}
 		if !visit(id) {
 			return nil, errors.New("missing parent or ancestry cycle")
 		}
 	}
+	files := map[string]bool{}
 	for _, plate := range list(source["plates"]) {
+		file := plate.(object)["file"].(string)
+		if files[file] {
+			return nil, errors.New("duplicate plate file")
+		}
+		files[file] = true
 		for _, box := range list(plate.(object)["boxes"]) {
 			r := box.(object)["rect"].([]any)
 			x, y, w, h := r[0].(float64), r[1].(float64), r[2].(float64), r[3].(float64)
 			if w == 0 || h == 0 || x+w > 100 || y+h > 100 {
 				return nil, errors.New("scan box outside the image")
+			}
+		}
+	}
+	chapters := map[string]bool{}
+	for _, value := range list(source["chapters"]) {
+		c := value.(object)
+		id := c["id"].(string)
+		if chapters[id] {
+			return nil, errors.New("duplicate chapter ID")
+		}
+		chapters[id] = true
+		for _, file := range list(c["plates"]) {
+			if !files[file.(string)] {
+				return nil, errors.New("unknown chapter plate")
 			}
 		}
 	}

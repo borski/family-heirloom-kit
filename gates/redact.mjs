@@ -16,7 +16,8 @@ function forbidden(source) {
     if (!value || typeof value !== 'object') return
     const restricted = personal || value.private === true || value.living === true
     for (const [key, item] of Object.entries(value)) {
-      if (['id', 'parents', 'sex'].includes(key)) continue
+      // These fields contain schema-validated IDs and enums, not private prose.
+      if (['id', 'parents', 'spouses', 'subjects', 'sex', 'role', 'parentEvidence'].includes(key)) continue
       if (contact.test(key) || restricted) {
         for (const term of strings(item)) terms.add(term)
       }
@@ -74,19 +75,28 @@ export function redact(source) {
     return value
   }
   const ids = new Map(source.people.map(({ id }, n) => [id, `p${n + 1}`]))
+  const visible = new Set(source.people.filter(p => !hidden(p)).map(p => p.id))
   if (ids.size !== source.people.length) throw new Error('Duplicate person')
   const people = source.people.map(person => {
     const id = ids.get(person.id)
     const parents = (person.parents ?? []).map(key => ids.get(key))
     if (parents.some(key => !key || key === id)) throw new Error('Invalid parent')
     if (hidden(person)) return { id, parents, living: true, name: 'Living', sex: 'U' }
-    const { name, sex = 'U', born, died, bio, personal, source: citation } = person
-    return { id, parents, living: false, ...clean({ name, sex, born, died, bio, personal, source: citation }) }
+    const { name, sex = 'U', born, died, bio, personal, quote, parentEvidence, source: citation } = person
+    const spouses = (person.spouses ?? []).filter(key => visible.has(key)).map(key => ids.get(key))
+    return { id, parents, spouses, living: false, ...clean({ name, sex, born, died, bio, personal, quote, parentEvidence, source: citation }) }
   })
-  const plates = approvedItems(source, source.plates).map(({ caption, boxes = [] }) =>
-    clean({ caption, boxes: boxes.filter(box => !box.private && !box.living).map(({ rect, text }) => ({ rect, text })) }))
-  const places = approvedItems(source, source.places).map(({ name, lat, lon, note }) => clean({ name, lat, lon, note }))
-  const output = { title: clean(source.title), people, plates, places }
+  const approved = approvedItems(source, source.plates)
+  const plates = approved.map(({ caption, role, boxes = [], subjects = [] }) => ({
+    subjects: subjects.map(id => ids.get(id)),
+    ...clean({ caption, role, boxes: boxes.filter(box => !box.private && !box.living).map(({ rect, text }) => ({ rect, text })) })
+  }))
+  const chapters = (source.chapters ?? []).map(({ title, body, plates = [] }) => ({
+    title: clean(title), body: clean(body), plates: plates.map(file => approved.findIndex(p => p.file === file)).filter(i => i >= 0)
+  }))
+  const places = approvedItems(source, source.places).map(({ name, lat, lon, note, region, day }) =>
+    clean({ name, lat, lon, note, region, day }))
+  const output = { title: clean(source.title), people, plates, places, chapters }
   assertCleanZeroLeak(output, source)
   return output
 }

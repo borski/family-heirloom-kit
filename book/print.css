@@ -1,29 +1,198 @@
 @page { size: letter }
-@page { margin: .5in }
+@page { margin: 0 }
+html { print-color-adjust: exact }
+html { -webkit-print-color-adjust: exact }
 body { padding: 0 }
-body { font-size: 12pt }
-body { width: 7.5in }
-.sheet { width: 7.5in }
-.sheet { height: 10in }
+body { width: 8.5in }
+body { background: #d4ccba }
+body { font: 12pt/1.5 Georgia, "Liberation Serif", serif }
+.sheet { width: 8.5in }
+.sheet { height: 11in }
 .sheet { break-after: page }
-.sheet { padding: .4in .45in }
+.sheet:last-of-type { break-after: auto }
 .sheet { display: flex }
 .sheet { flex-direction: column }
+.sheet { padding: .52in .78in .46in }
+.sheet { background: var(--paper) }
 .sheet > * { flex-shrink: 0 }
-.sheet > :empty { display: none }
-.sheet:last-of-type { break-after: auto }
-.sheet h1 { font-size: 40pt }
-.sheet h2 { font-size: 28pt }
+.sheet :is(p, small, blockquote, .citation, .portraits, figcaption):empty { display: none }
+.sheet header, .sheet footer, .kicker, .imprint { font: 600 8pt/1.45 var(--sans) }
+.sheet header, .sheet footer, .kicker, .imprint { text-transform: uppercase }
+.sheet header, .sheet footer, .kicker, .imprint { letter-spacing: .2em }
+.sheet header { padding: 0 0 .12in }
+.sheet header { margin-bottom: .35in }
+.sheet header { border: 0 }
+.sheet header { border-bottom: 3px double var(--brass) }
+.sheet footer { display: flex }
+.sheet footer { justify-content: space-between }
+.sheet footer { align-items: baseline }
 .sheet footer { margin-top: auto }
-.sheet img { max-height: 4.8in }
-.sheet img { width: 100% }
-.sheet img { object-fit: contain }
-.sheet figure { margin: .2in 0 }
+.sheet footer { border-top: var(--hairline) }
+.sheet footer { padding-top: .1in }
+.sheet footer b { font: italic 13pt var(--display) }
+.sheet footer, .sheet .kicker { color: var(--accent) }
+.sheet h1, .sheet h2, .sheet p { margin: 0 }
+.sheet h2 { font-size: 31pt }
+.sheet h2 { letter-spacing: -.025em }
+.sheet h2 { line-height: 1.04 }
+.sheet h2 { margin: .09in 0 .2in }
+.sheet :is(small, figcaption, .citation) { font: 9pt/1.4 var(--sans) }
+.sheet:has(> :is(.cover,.opener)) { padding: 0 }
+.sheet:has(> :is(.cover,.opener)) :is(header,footer) { display: none }
+.cover, .opener { position: relative }
+.cover, .opener { background: var(--cloth) }
+.cover, .opener { color: #fcf3db }
+.cover, .opener { height: 100% }
+.cover, .opener { display: flex }
+.cover, .opener { flex-direction: column }
+.cover, .opener { align-items: center }
+.cover, .opener { justify-content: center }
+.cover, .opener { text-align: center }
+.cover, .opener { padding: .9in .84in }
+.cover > *, .opener > * { flex-shrink: 0 }
+.cover::before, .cover::after, .opener::before { content: "" }
+.cover::before, .cover::after, .opener::before { position: absolute }
+.cover::before, .cover::after, .opener::before { inset: .32in }
+.cover::before, .cover::after, .opener::before { border: 1pt solid var(--brass) }
+.cover::after { inset: .39in }
+.cover::after { border: .55pt solid var(--gilt) }
+.cover :is(.kicker,.imprint), .opener .kicker { color: var(--gilt) }
+.cover :is(.kicker,.imprint), .opener .kicker { letter-spacing: .34em }
+.cover .kicker, .opener .kicker { font-size: 9pt }
+.ornament { width: 2.1in }
+.ornament { display: flex }
+.ornament { gap: .12in }
+.ornament { align-items: center }
+.ornament { margin: .32in auto .45in }
+.ornament::before, .ornament::after { content: "" }
+.ornament::before, .ornament::after { border-top: .65pt solid var(--brass) }
+.ornament::before, .ornament::after { flex: 1 }
+.ornament i { width: .095in }
+.ornament i { height: .095in }
+.ornament i { transform: rotate(45deg) }
+.ornament i { background: var(--gilt) }
+.portraits { display: flex }
+.portraits { gap: .32in }
+.portraits img { width: 2.38in }
+.portraits img { height: 3.02in }
+.portraits img { border-radius: 50% }
+.portraits img { object-fit: cover }
+.portraits img { border: 2.6pt solid var(--gilt) }
+.portraits img { outline: .8pt solid var(--brass) }
+.portraits img { outline-offset: .07in }
+.cover h1 { margin: .46in 0 .24in }
+.cover h1 { font-size: 51pt }
+.cover h1 { line-height: 1.01 }
+.period { font: italic 18pt/1.35 var(--display) }
+.period { color: var(--gilt) }
+.cover .imprint { margin-top: .54in }
+.opener figure { margin: .43in 0 .25in }
+.opener figure img { width: 6.24in }
+.opener figure img { height: 4.55in }
+.opener figure img { object-fit: cover }
+.opener figure img { border: .05in solid var(--cloth) }
+.opener figure img { outline: 3pt double var(--gilt) }
+.opener figcaption { margin-top: .18in }
+.opener figcaption { color: var(--gilt) }
+.opener h2 { font-size: 43pt }
+.opener h2 { margin: .24in 0 .1in }
+.seal { background: #8c2030 }
+.seal { width: .76in }
+.seal { height: .76in }
+.seal { display: grid }
+.seal { place-items: center }
+.seal { font: 30pt var(--display) }
+.seal { border-radius: 50% }
+.seal { border: 3pt double var(--gilt) }
+.seal { outline: 3pt solid #8c2030 }
+.biography { margin-top: .2in }
+.biography h2 { font-size: 43pt }
+.detail { margin: .35in 0 0 }
+.detail:not(:has(img)), .chapter figure:not(:has(img)) { display: none }
+.detail img { width: 100% }
+.detail img { height: 2in }
+.detail img { object-fit: cover }
+.detail img { object-position: 50% 48% }
+.detail img { border: 3pt solid var(--mat) }
+.detail img { outline: var(--hairline) }
+.detail figcaption { color: var(--muted) }
+.detail figcaption { margin-top: .09in }
+.narrative { column-count: 2 }
+.narrative { column-gap: .36in }
+.narrative { column-rule: var(--hairline) }
+.narrative { font-size: 12.75pt }
+.dropcap::first-letter { float: left }
+.dropcap::first-letter { font: 47pt/.8 var(--display) }
+.dropcap::first-letter { color: var(--accent) }
+[data-theme="classic-folio"] .dropcap::first-letter { color: #8c2030 }
+.dropcap::first-letter { padding: .05in .07in 0 0 }
+.sheet blockquote { font: italic 21pt/1.28 var(--display) }
+.sheet blockquote { color: var(--accent) }
+.sheet blockquote { margin: .36in .12in }
+.sheet blockquote { text-align: center }
+.sheet blockquote { text-wrap: balance }
+.sheet blockquote::before { content: "“" }
+.sheet blockquote::after { content: "”" }
+.sheet aside { padding: .23in .28in }
+.sheet aside { background: var(--shade) }
+.sheet aside { border-block: var(--hairline) }
+.sheet aside p { margin-top: .08in }
+.sheet aside:not(:has(p:not(:empty),small:not(:empty))) { display: none }
+.entry { padding: .32in 0 }
+.entry + .entry { border-top: var(--hairline) }
+.entry h2 { margin-bottom: .12in }
+.entry p { font-size: 14pt }
+.entry .citation { margin-top: .09in }
+.entry .citation { color: var(--muted) }
+.mat { display: flex }
+.mat { justify-content: center }
+.mat { margin: .2in 0 }
+.mat { padding: .15in }
+.mat { background: var(--mat) }
+.mat { border: var(--hairline) }
+.print-image { position: relative }
+.print-image img { max-height: 5.75in }
+.print-image img { max-width: 6.5in }
+.print-image svg { position: absolute }
+.print-image svg { inset: 0 }
+.print-image svg { width: 100% }
+.print-image svg { height: 100% }
+.print-image rect { fill: #e9ab3636 }
+.print-image rect { stroke: var(--accent) }
+.print-image rect { stroke-width: 1.5pt }
+.print-image circle { fill: var(--accent) }
+.print-image circle { stroke: var(--gilt) }
+.print-image circle { stroke-width: .36 }
+.print-image text { font: bold 3.1px var(--sans) }
+.print-image text { fill: var(--mat) }
+.sheet .citation { margin-top: .15in }
+.plate .citation:not(:empty)::before { content: "Related biographies: " }
+.chapter figure { margin: .24in 0 }
+.chapter img { max-height: 4.1in }
+.chapter img { margin-inline: auto }
+.chapter img { outline: 3pt double var(--brass) }
+.chapter img { outline-offset: .045in }
+.chapter figcaption { text-align: center }
+.chapter figcaption { margin-top: .12in }
+.chapter p { white-space: pre-line }
+.observations { display: grid }
+.observations { grid-template-columns: repeat(auto-fit, minmax(1.98in,1fr)) }
+.observations { gap: .18in }
+.observations p { font-size: 10pt }
+.observations p { line-height: 1.32 }
+.observations b { color: var(--accent) }
+[data-theme="nordic-clay"] .cover::before { border-width: 3pt }
+[data-theme="nordic-clay"] .opener { background: #42362d }
+[data-theme="nordic-clay"] .seal { background: var(--cloth) }
+[data-theme="nordic-clay"] .seal { outline-color: var(--cloth) }
+[data-theme="nordic-clay"] .entry h2 { font-size: 27pt }
+[data-theme="classic-folio"] .cover::after { display: none }
 @media screen {
-  .sheet { outline: var(--rule) }
   .sheet { margin: .3in auto }
+  .sheet { box-shadow: 0 5px 18px #41331c25 }
 }
-@media screen and (max-width: 7.5in) {
-  body, .sheet { width: 100% }
-  .sheet { height: auto }
+@media print {
+  .sheet { background: var(--stock, var(--paper)) }
+  [data-theme="vilna-press"] { --stock: #f7efdd }
+  [data-theme="nordic-clay"] { --stock: #faf4e9 }
 }

@@ -38,6 +38,18 @@ test('missing credentials or configuration cannot expose a static asset', async 
   expect(assets).toHaveLength(1)
 })
 
+test('only the gated atlas may load Esri imagery', async () => {
+  const { send, auth } = fixture()
+  for (const path of ['/atlas.html', '/atlas.js', '/globe.js', '/index.html']) {
+    expect((await send(path)).status).toBe(401)
+    const response = await send(path, { headers: auth })
+    const csp = response.headers.get('Content-Security-Policy')
+    expect(csp.includes('https://server.arcgisonline.com')).toBe(path === '/atlas.html')
+    expect(csp).toContain("default-src 'self'")
+    expect(response.headers.get('Referrer-Policy')).toBe('no-referrer')
+  }
+})
+
 test('upload enforces origin, rights, size, type, quarantine and no retrieval', async () => {
   const { send, upload, writes, env, auth } = fixture()
   expect((await send('/upload', { method: 'POST' })).status).toBe(401)
@@ -48,7 +60,7 @@ test('upload enforces origin, rights, size, type, quarantine and no retrieval', 
   expect((await upload('note', { 'Content-Type': 'image/png' })).status).toBe(415)
   expect(writes).toBeEmpty()
   expect((await upload('note')).status).toBe(202)
-  const image = await Bun.file(new URL('../examples/demo-family/inlet.png', import.meta.url)).bytes()
+  const image = await Bun.file(new URL('../examples/demo-family/manifest.png', import.meta.url)).bytes()
   expect((await upload(image, { 'Content-Type': 'image/png' })).status).toBe(202)
   expect(writes[0][0]).toStartWith('pending/')
   expect(writes[0][2].expirationTtl).toBe(2592000)

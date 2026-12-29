@@ -34,20 +34,25 @@ func (a Archive) Prose(voice string) error {
 	}
 	var issues []string
 	narrator := false
+	checkStory := func(id, text string) {
+		narrator = narrator || first.MatchString(text)
+		for _, check := range common {
+			if check.re.MatchString(text) {
+				issues = append(issues, id+": "+check.label)
+			}
+		}
+		if second.MatchString(text) || voice == "chronicle" && first.MatchString(text) {
+			issues = append(issues, id+": narrator pronoun")
+		}
+	}
 	for _, p := range a.People {
 		if p.Living {
 			continue
 		}
-		text := p.Story(voice)
-		narrator = narrator || first.MatchString(text)
-		for _, check := range common {
-			if check.re.MatchString(text) {
-				issues = append(issues, fmt.Sprintf("%s: %s", p.ID, check.label))
-			}
-		}
-		if second.MatchString(text) || voice == "chronicle" && first.MatchString(text) {
-			issues = append(issues, p.ID+": narrator pronoun")
-		}
+		checkStory(p.ID, p.Story(voice))
+	}
+	for i, c := range a.Chapters {
+		checkStory(fmt.Sprintf("chapter %d", i+1), c.Body.EN)
 	}
 	if voice == "personal" && !narrator {
 		issues = append(issues, "missing first person narrator")

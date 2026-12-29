@@ -28,7 +28,8 @@ var image = regexp.MustCompile(`<img\b[^>]*>`)
 func auditHTML(data []byte, expected int) error {
 	pages := sheet.FindAllSubmatch(data, -1)
 	if len(pages) != expected || !bytes.Contains(data, []byte("@page { size: letter }")) ||
-		!bytes.Contains(data, []byte(".sheet { break-after: page }")) || !bytes.Contains(data, []byte("height: 10in")) {
+		!bytes.Contains(data, []byte(".sheet { break-after: page }")) || !bytes.Contains(data, []byte("height: 11in")) ||
+		!bytes.Contains(data, []byte("width: 8.5in")) || !bytes.Contains(data, []byte("@page { margin: 0 }")) {
 		return errors.New("missing US Letter geometry, page or page break")
 	}
 	for i, p := range pages {
@@ -61,6 +62,7 @@ var pdfPage = regexp.MustCompile(`/Type\s*/Page\b`)
 var letter = regexp.MustCompile(`/MediaBox\s*\[\s*0 0 612 792\s*\]`)
 var pdfFont = regexp.MustCompile(`/FontFile[23]?\s+\d+ 0 R`)
 var fontDescriptor = regexp.MustCompile(`/Type\s*/FontDescriptor\b`)
+var type3 = regexp.MustCompile(`/Subtype\s*/Type3\b`)
 var privateMetadata = regexp.MustCompile(`(?i)/(?:Author|Subject|Keywords|Metadata|JavaScript|EmbeddedFile)\b|file://`)
 
 // Check the local Chromium PDF profile, not arbitrary third-party PDFs.
@@ -69,7 +71,7 @@ func auditPDF(data []byte, pages int, title string) error {
 		len(pdfPage.FindAll(data, -1)) != pages || len(letter.FindAll(data, -1)) != pages {
 		return errors.New("unexpected PDF page count or paper size")
 	}
-	if fonts := len(pdfFont.FindAll(data, -1)); fonts == 0 || fonts != len(fontDescriptor.FindAll(data, -1)) {
+	if fonts := len(pdfFont.FindAll(data, -1)); fonts == 0 || fonts != len(fontDescriptor.FindAll(data, -1)) || type3.Match(data) {
 		return errors.New("PDF fonts are missing or not embedded")
 	}
 	// Skia writes ASCII literal strings or UTF-16BE hex strings.
@@ -103,10 +105,13 @@ func printBook(stage string, pages int, title string) error {
 		return err
 	}
 	if !bytes.Contains(dom, fmt.Appendf(nil, `data-checked="%d"`, pages)) {
-		return errors.New("Chromium detected overflow, an unreadable image, font or missing page")
+		return errors.New("Chromium detected overflow, an unreadable or sub-150 ppi image, font or missing page")
 	}
 	target := filepath.Join(stage, "book.pdf")
 	if _, err := chrome(bin, profile, "--no-pdf-header-footer", "--print-to-pdf="+target, doc.String()); err != nil {
+		return err
+	}
+	if err := os.Chmod(target, 0600); err != nil {
 		return err
 	}
 	data, err := os.ReadFile(target)

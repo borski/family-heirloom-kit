@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en" data-theme="vilna-press">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="Build a private family chronicle, a printed book, a memorial or an offline atlas from reviewed records.">
+  <title>Family Heirloom Kit</title>
+  <link rel="canonical" href="https://borski.github.io/family-heirloom-kit/">
+  <link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="style.css">
+  <script defer src="showcase.js"></script>
+</head>
+<body>
+<header><a class="mark" href="./">Family Heirloom Kit</a>
+  <nav aria-label="Contents"><a href="#editions">Demos</a><a href="#process">Method</a>
+    <a href="#install">Install</a><a href="https://github.com/borski/family-heirloom-kit">GitHub ↗</a></nav>
+</header>
+<main>
+  <section class="hero">
+    <div class="intro"><div class="eyebrow">A private press for family history</div>
+      <h1>From a box<br>of records to<br><em>a family book.</em></h1>
+      <p>Follow a name across a passenger list, trace a crossing on the globe and put the story in someone’s hands.</p>
+      <div class="actions"><a class="primary" id="live" href="demo/vilna/">Open the chronicle ↗</a>
+        <button id="copy">Copy agent prompt</button></div>
+      <output id="result" aria-live="polite"></output>
+      <div id="fallback" hidden><label>Copy this prompt <textarea readonly rows="5"></textarea></label></div>
+    </div>
+    <figure>
+      <a id="cover" href="demo/book-vilna.pdf" aria-label="Open the selected family book PDF">
+        <img class="chart" src="harbor.jpg" alt="">
+        <img class="street" src="mulberry.jpg" alt="Mulberry Street in New York around 1900">
+        <div class="book">
+          <div class="binding"><span>Chronicle</span><div class="portraits">
+            <img src="portrait-a.jpg" alt="Julia Jackson"><img src="portrait-b.jpg" alt="John Herschel">
+          </div>
+          <strong>The Álvarez &amp;<br>Lindqvist family</strong><i>1838 to 2016</i><span>A family history</span></div>
+        </div>
+      </a>
+      <figcaption>Fictional household · Public domain illustrations</figcaption>
+    </figure>
+  </section>
+  <div class="press" role="group" aria-label="Choose a theme">
+    <span class="eyebrow">Choose a binding</span>
+    <button data-edition="vilna" aria-pressed="true">Vilna Press</button>
+    <button data-edition="nordic" aria-pressed="false">Nordic Clay</button>
+    <button data-edition="classic" aria-pressed="false">Classic Folio</button>
+  </div>
+  <section class="catalog" id="editions"><div><div class="eyebrow">The reading room</div>
+    <h2>Open an edition.</h2><p>These examples use an invented household. The historical photographs and documents illustrate the period, not the family.</p>
+    <a href="ATTRIBUTION.md">View the plate register</a></div>
+    <div class="register">
+      <a href="demo/vilna/">Vilna Press chronicle <small>Live site ↗</small></a>
+      <a href="demo/nordic/">Nordic Clay chronicle <small>Live site ↗</small></a>
+      <a href="demo/atlas.html">Heritage road trip <small>Atlas ↗</small></a>
+      <a href="demo/book-vilna.pdf">Vilna Press book <small>PDF ↗</small></a>
+      <a href="demo/book-nordic.pdf">Nordic Clay book <small>PDF ↗</small></a>
+      <a href="demo/dossier.pdf">One life in four pages <small>Memorial PDF ↗</small></a>
+    </div>
+  </section>
+  <details class="preview">
+    <summary>Try the selected chronicle on this page</summary>
+    <iframe title="Interactive fictional family chronicle" loading="lazy" src="demo/vilna/index.html"></iframe>
+  </details>
+  <section id="process"><div class="eyebrow">The method</div>
+    <h2>Keep the record beside the story.</h2>
+    <ol>
+      <li><b>01</b>
+        <svg viewBox="0 0 100 72" aria-hidden="true"><path d="M12 57V10h76v47H12m4-4V14h68v39Zm40-30h20M56 32h15M56 41h20"/><ellipse cx="35" cy="33" rx="14" ry="17"/><path d="M26 45q9-13 18 0"/><circle cx="35" cy="29" r="6"/></svg>
+        <h3>Interview or import</h3><p>Ask what may be shared. Start with one person, a GEDCOM tree or a folder of notes.</p></li>
+      <li><b>02</b>
+        <svg viewBox="0 0 100 72" aria-hidden="true"><path d="M10 56V9h48v47Zm6-37h32m-32 8h16M16 35h12m-12 8h13m8-14h18m-17 8h25m-19 8h13m8 4 18 16 4-5-18-16"/><circle cx="53" cy="33" r="21"/><circle cx="53" cy="33" r="18"/></svg>
+        <h3>Swarm and blind reads</h3><p>Split the search across archives. Give the same crop to two readers without telling either what to expect.</p></li>
+      <li><b>03</b>
+        <svg viewBox="0 0 100 72" aria-hidden="true"><path d="M17 58V8h53v50Zm7-40h38m-38 9h31m-31 9h27m-27 9h24m9 2 6 7 13-17"/><circle cx="67" cy="46" r="19"/><circle cx="67" cy="46" r="16"/></svg>
+        <h3>Hard gates</h3><p>Check private names, image metadata, relationships, narration and the evidence manifest before printing.</p></li>
+      <li><b>04</b>
+        <svg viewBox="0 0 100 72" aria-hidden="true"><path d="M7 13Q29 5 50 17Q71 5 93 13V56Q72 50 50 62Q29 50 7 56ZM50 17v45M13 20q14-5 31 2m-31 6q14-5 31 2m-31 6q14-5 31 2m-31 6q14-5 31 2M58 22q14-7 28-3v24q-14-3-28 3Z"/></svg>
+        <h3>Museum editions</h3><p>Read the site offline. Print a bound book, a four-page memorial or an atlas for the drive home.</p></li>
+    </ol>
+  </section>
+  <section id="install"><div class="eyebrow">At the workbench</div><h2>Install one binary.</h2>
+    <p>Choose Go or mise. Print locally with Chrome or Chromium.</p>
+    <pre><code>go install github.com/borski/family-heirloom-kit/cmd/heirloom@latest</code></pre>
+    <pre><code>mise use -g go:github.com/borski/family-heirloom-kit/cmd/heirloom</code></pre>
+    <p>The <a href="https://raw.githubusercontent.com/borski/family-heirloom-kit/main/llms.txt">agent guide</a>
+    works with OpenCode, Antigravity, Codex and Claude Code.</p>
+  </section>
+</main>
+<footer><span>Family Heirloom Kit · 0.2</span><a href="https://github.com/borski/family-heirloom-kit">Source and documentation ↗</a></footer>
+</body></html>

@@ -1,5 +1,9 @@
-[data-theme="vilna-press"] { --paper: #f6e9cb }
-[data-theme="vilna-press"] { --ink: #152545 }
+[data-theme="vilna-press"] { --paper: #f4ebd8 }
+[data-theme="vilna-press"] { --ink: #14263c }
+[data-theme="vilna-press"] { --cloth: #14263c }
+[data-theme="vilna-press"] { --brass: #b38a48 }
+[data-theme="vilna-press"] { --gilt: #e6c78b }
+[data-theme="vilna-press"] { --mat: #fcf6e8 }
 [data-theme="vilna-press"] { --accent: #931d32 }
 [data-theme="vilna-press"] { --rule: 4px double #97712e }
 [data-theme="vilna-press"] { --display: "Iowan Old Style", "Book Antiqua", Georgia, serif }

@@ -1,0 +1,6 @@
+# Private family project
+
+Read [AGENTS.md](AGENTS.md) and [README.md](README.md) first. Ask for consent
+limits and a specific question before starting. Preserve originals and work
+locally. The initial archive is fictional. Don't share the folder or its output.
+Use `heirloom --help` for available commands.

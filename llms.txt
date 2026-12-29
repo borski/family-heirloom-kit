@@ -6,7 +6,7 @@
 
 1. Read [AGENTS.md](AGENTS.md) before handling records. Follow the family's consent limits and editorial veto.
 2. In a checkout with Go 1.26, run `CGO_ENABLED=0 go build -trimpath ./cmd/heirloom` or `make build`. Put the binary on `PATH`. No Bun runtime is needed for this workflow.
-3. Run `heirloom init DIR` outside the checkout. Enter that directory. The first `archive.json` and two illustrations are fictional.
+3. Run `heirloom init DIR` outside the checkout. Enter that directory. The first household is fictional. Its six historical illustrations aren't evidence about the household. For one person, use `heirloom dossier init DIR` instead. Review that folder's `dossier.json`, then run `heirloom dossier build --theme=vilna-press --lang=en`. The four-page `dist/dossier.pdf` includes a letter. Never send it without review and explicit permission.
 4. Use [the interview](swarm/intake-interview.md), `heirloom import gedcom FILE` or `heirloom import vault DIR`. The vault reader accepts the person front matter in [README.md](README.md) for `autoresearch-genealogy`, `ex-ussr-kinship-research` and `sliday/genealogy-research`. Review [archive.schema.json](archive.schema.json) before editing.
 5. Check the [signup guide](docs/SIGNUP-GUIDE.md) for public archives and optional accounts. Only automate open public-domain government archives where permitted. Never scrape restricted sources or treat OCR as proof. [mcp.example.json](mcp.example.json) lists optional disabled connectors. Never send private inputs to remote services.
 6. Use the [archive playbook](docs/ARCHIVE-PLAYBOOK.md) for regional sources, control queries and visual checks. Follow [model routing](docs/MODEL-ROUTING.md) for high-reasoning research, blind reads across model families and parallel waves.
@@ -30,11 +30,13 @@ heirloom book --theme=vilna-press
 
 `verify [DIR]` runs redaction, photo metadata, narration, GEDCOM and evidence checks in parallel. Use `--strip` only on approved copies. It changes them in place. For first person stories, use `--voice=personal` for build, verify and book. The web chronicle stays in third person. Set `CHROME_BIN` if the PDF command can't find local Chrome or Chromium.
 
+JPEGs with JFIF headers need stripping too. Review all filenames and case changes before running `heirloom verify --strip --write` on approved working copies. This rewrites the images and the evidence manifest. If `case/` is empty, use `heirloom verify --strip` instead. Never use either command on originals.
+
 Inspect `dist/index.html`, `full.html`, `family.ged`, `book.pdf` and `atlas.html`. The fuller edition and GEDCOM contain anonymous links. `index.html` excludes those links. Keep `_worker.js` with any Pages bundle. Don't upload, deploy or distribute without specific approval.
 
 ## Customize without recompiling Go
 
-Choose `classic-folio`, `vilna-press` or `nordic-clay`. Run `heirloom eject themes/vilna-press`, `heirloom eject site`, `heirloom eject book` or `heirloom eject atlas`. Edit the resulting HTML, CSS or JS. `heirloom eject templates` puts all three layouts under `templates/`. Each file there takes precedence over the matching project path and the embedded default. Keep the `{{.Field}}` slots for compatibility with Bun.
+Choose `classic-folio`, `vilna-press` or `nordic-clay`. Run `heirloom eject themes/vilna-press`, `heirloom eject site`, `heirloom eject book`, `heirloom eject dossier` or `heirloom eject atlas`. Edit the resulting HTML, CSS or JS. `heirloom eject templates` puts all four layouts under `templates/`. Each file there takes precedence over the matching project path and the embedded default. Keep the `{{.Field}}` slots for compatibility with Bun.
 
 ## Checkout alternatives
 

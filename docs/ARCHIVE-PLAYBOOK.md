@@ -122,6 +122,17 @@ record that fits the question:
   Search [DigitaltMuseum](https://digitaltmuseum.se/) for the farm or
   parish. Check the museum's catalog number and image rights.
 
+**Swedish fallback.** The hosted `riksarkivet` HF Space in `mcp.example.json`
+can sleep or return HTTP 503. That's an unavailable service, not a failed
+search. Use the official [search API](https://data.riksarkivet.se/),
+[OAI-PMH metadata](https://oai-pmh.riksarkivet.se/) and
+[IIIF images](https://lbiiif.riksarkivet.se/) instead. Use only the identifier
+and image link supplied by the catalog. In the field test, open `A00` images
+and legacy `C00` images behaved differently. Some legacy images returned 403.
+Those prefixes aren't a rights determination. The [IIIF documentation](https://github.com/Riksarkivet/dataplattform/wiki/IIIF-english-version)
+identifies a missing rights statement as a reason for 403. Stop there.
+Don't change an identifier to work around a refusal.
+
 **Swedish newspapers.** Find the title, date and edition in
 [Svenska tidningar](https://tidningar.kb.se/). If OCR is missing on a
 post-1876 issue, don't treat that year as an access cutoff. For an open

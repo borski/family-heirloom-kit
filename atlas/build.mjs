@@ -1,5 +1,6 @@
 import { join } from 'node:path'
-import { css, en, escape, load, options, render } from '../lib/archive.mjs'
+import { chmodSync } from 'node:fs'
+import { css, en, escape, load, options, read, render } from '../lib/archive.mjs'
 import { assertCleanZeroLeak } from '../gates/redact.mjs'
 
 const street = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer'
@@ -34,14 +35,22 @@ function vector(places) {
 
 export async function buildAtlas(config, { archive, source } = load(config)) {
   const { places } = archive
+  const scene = archive.plates.find(p => p.role === 'scene')
   const html = render('atlas/atlas.html', {
-    Theme: config.theme, CSS: css(), Title: escape(en(archive.title)), Route: vector(places), Street: street,
-    Stops: places.map(place => render('atlas/stop.html', {
+    Theme: config.theme, CSS: css() + read('atlas/atlas.css'), Title: escape(en(archive.title)), Route: vector(places), Street: street,
+    Photo: scene ? render('book/photo.html', { Image: scene.src, Caption: escape(en(scene.caption)) }) : '',
+    Stops: places.map((place, i) => render('atlas/stop.html', {
+      Number: String(i + 1).padStart(2, '0'), Day: place.day ?? 1, Region: escape(place.region ?? ''),
       Name: escape(en(place.name)), Lat: place.lat, Lon: place.lon, Note: escape(en(place.note)), Tile: tile(place)
     })).join('')
   })
-  assertCleanZeroLeak(html, source)
-  await Bun.write(join(config.out, 'atlas.html'), html)
+  const js = read('site/vendor/land.js') + '\n' + read('atlas/atlas.js')
+  assertCleanZeroLeak([html, js], source)
+  for (const [name, content] of [['atlas.html', html], ['atlas.js', js]]) {
+    const path = join(config.out, name)
+    await Bun.write(path, content)
+    chmodSync(path, 0o600)
+  }
 }
 
 if (import.meta.main) await buildAtlas(options())

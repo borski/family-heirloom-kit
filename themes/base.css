@@ -1,4 +1,8 @@
 * { box-sizing: border-box }
+:root { --sans: "Avenir Next", Candara, "Liberation Sans", sans-serif }
+:root { --hairline: 1px solid color-mix(in srgb, var(--brass) 58%, transparent) }
+:root { --shade: color-mix(in srgb, var(--ink) 7%, var(--paper)) }
+:root { --muted: color-mix(in srgb, var(--ink) 78%, var(--paper)) }
 body { background: var(--paper) }
 body { color: var(--ink) }
 body { font: 1.125rem/1.6 Georgia, serif }
@@ -17,7 +21,7 @@ p { max-width: 62ch }
 main > section { margin-block: var(--gap) }
 main > section, header, footer { border-top: var(--rule) }
 main > section, header, footer { padding-top: 1rem }
-small, label, nav, figcaption, button, select, .folio { font: 500 .95rem/1.5 "Avenir Next", Candara, sans-serif }
+small, label, nav, figcaption, button, select, .folio { font: 500 .95rem/1.5 var(--sans) }
 .folio { color: var(--accent) }
 .folio { text-transform: uppercase }
 .folio { letter-spacing: .12em }

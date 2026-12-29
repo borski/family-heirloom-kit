@@ -4,23 +4,26 @@
     {
       "id": "a", "name": "Eva Álvarez", "living": false, "sex": "F",
       "born": 1932, "died": 2014, "parents": ["b", "c"],
-      "bio": { "en": "Eva kept the key to the boathouse in a blue sugar bowl. The bowl went with her every time she moved.", "es": "Eva guardaba la llave del cobertizo en un azucarero azul. Se lo llevaba en cada mudanza." },
+      "bio": { "en": "Eva kept the key to the boathouse in a blue sugar bowl. The bowl went with her every time she moved. In the first apartment it stood on the sill above the sink. In the last, it sat beside the telephone, still wrapped in the same square of sailcloth. Her brother remembered a second key on a length of string. Neither could remember who had tied the knot. When the door came down, Eva took the brass lock home in the pocket of her coat.", "es": "Eva guardaba la llave del cobertizo en un azucarero azul. Se lo llevaba en cada mudanza. En el primer piso lo tenía encima del fregadero. En el último, junto al teléfono, aún envuelto en un retal de vela. Su hermano recordaba una segunda llave atada a un cordel. Ninguno recordaba quién había hecho el nudo. Cuando quitaron la puerta, Eva se llevó la cerradura de latón en el bolsillo del abrigo." },
       "personal": "I found the boathouse key in Eva’s blue sugar bowl. It still fit the lock.",
-      "source": "Fictional notebook, leaf 4"
+      "quote": { "en": "The little brass key was the last thing to go into the box.", "es": "La llavecita de latón fue lo último que entró en la caja." },
+      "source": "Fictional notebook, leaf 4", "parentEvidence": "documented"
     },
     {
       "id": "b", "name": "Tomás Álvarez", "living": false, "sex": "M",
-      "born": 1901, "died": 1972, "parents": ["d", "e"],
+      "born": 1901, "died": 1972, "parents": ["d", "e"], "spouses": ["c"],
       "bio": { "en": "Tomás cut a notch in the doorframe each winter to mark the high water.", "es": "Cada invierno Tomás marcaba la altura del agua en el marco de la puerta." },
-      "personal": "My grandfather cut a notch in the doorframe each winter to mark the high water."
+      "personal": "My grandfather cut a notch in the doorframe each winter to mark the high water.",
+      "source": "Fictional household register, folio 17", "parentEvidence": "reported"
     },
     {
       "id": "c", "name": "Ingrid Lindqvist", "living": false, "sex": "F",
       "born": 1906, "died": 1981, "parents": ["f", "g"],
       "bio": { "en": "Ingrid drew the outline of each boat before she stitched its sail.", "es": "Ingrid dibujaba cada barco antes de coser su vela." },
-      "personal": "Ingrid taught me to sew on scraps of sailcloth."
+      "personal": "Ingrid taught me to sew on scraps of sailcloth.",
+      "source": "Fictional work ledger, leaf 6", "parentEvidence": "documented"
     },
-    { "id": "d", "name": "Rafael Álvarez", "living": false, "sex": "M", "born": 1870, "died": 1947, "parents": ["h", "i"], "bio": "Rafael carved the tiller from a fallen ash." },
+    { "id": "d", "name": "Rafael Álvarez", "living": false, "sex": "M", "born": 1870, "died": 1947, "parents": ["h", "i"], "parentEvidence": "uncertain", "bio": "Rafael carved the tiller from a fallen ash." },
     { "id": "e", "name": "Pilar Serra", "living": false, "sex": "F", "born": 1879, "died": 1954, "bio": "Pilar sold pears by the ferry landing." },
     { "id": "f", "name": "Nils Lindqvist", "living": false, "sex": "M", "born": 1873, "died": 1942, "parents": ["j", "k"], "bio": "Nils ran the ferry until the bridge opened." },
     { "id": "g", "name": "Freja Ek", "living": false, "sex": "F", "born": 1878, "died": 1956, "bio": "Freja put up six jars of cherries each June." },
@@ -28,30 +31,44 @@
     { "id": "i", "name": "Rosa Font", "living": false, "sex": "F", "born": 1840, "died": 1919, "bio": "Rosa planted thyme along the garden wall." },
     { "id": "j", "name": "Axel Lindqvist", "living": false, "sex": "M", "born": 1841, "died": 1920, "bio": "Axel built a shed for the nets." },
     { "id": "k", "name": "Liv Berg", "living": false, "sex": "F", "born": 1845, "died": 1924, "bio": "Liv numbered the nets with bits of red thread." },
-    { "id": "l", "name": "Hugo Álvarez", "living": false, "sex": "M", "born": 1936, "died": 2016, "parents": ["b", "c"], "bio": "Hugo rowed across the inlet to school." },
+    { "id": "l", "name": "Hugo Álvarez", "living": false, "sex": "M", "born": 1936, "died": 2016, "parents": ["b", "c"], "parentEvidence": "reported", "bio": "Hugo rowed across the inlet to school." },
     { "id": "m", "name": "Demo Finch", "living": true, "sex": "F", "born": 1964, "parents": ["a"] },
     { "id": "n", "name": "Demo Lark", "living": true, "sex": "M", "born": 1969, "parents": ["l"] }
   ],
+  "chapters": [
+    { "id": "crossing", "title": { "en": "A trunk at the landing", "es": "Un baúl en el embarcadero" },
+      "body": { "en": "The blue notebook begins with a list of things to take across the water. A spool of waxed thread. A spare blade for the plane. Two aprons and a pair of boots. Beside the last entry, a different hand has written the price of a ticket. The page that follows is blank. No one in the family could agree on the name of the ship. The photographs and records in this edition illustrate the years around the crossing. They do not identify the family.", "es": "El cuaderno azul empieza con una lista de cosas para llevar al otro lado del agua. Un carrete de hilo encerado. Una cuchilla para el cepillo. Dos delantales y un par de botas. Junto al último apunte, otra mano anotó el precio de un billete. La página siguiente está en blanco. Nadie recordaba el nombre del barco. Las imágenes ilustran la época y no identifican a la familia." },
+      "plates": ["baggage.jpg"] }
+  ],
   "plates": [
     {
-      "file": "inlet.png", "approved": true,
-      "caption": { "en": "The ferry on the inlet", "es": "El transbordador en la ensenada" },
+      "file": "manifest.png", "approved": true, "role": "scan",
+      "caption": { "en": "Carpathia passenger list, 1912", "es": "Lista de pasajeros del Carpathia, 1912" },
       "boxes": [
-        { "rect": [35, 16, 30, 54], "text": { "en": "Ingrid’s sail. Look for the red pennant.", "es": "La vela de Ingrid. Busca la bandera roja." } },
-        { "rect": [22, 70, 55, 18], "text": { "en": "Rafael shaped the hull.", "es": "Rafael dio forma al casco." } }
+        { "rect": [15, 10.5, 23, 4.4], "text": { "en": "S.S. Carpathia. The ship’s name is handwritten above the columns.", "es": "S.S. Carpathia. El nombre del buque está escrito a mano encima de las columnas." } },
+        { "rect": [55, 17.6, 12, 7.4], "text": { "en": "Last Permanent Residence. The clerk separated the country from the town.", "es": "Última residencia permanente. El funcionario anotó el país y la ciudad por separado." } },
+        { "rect": [85, 17.6, 10, 7.4], "text": { "en": "Final Destination. The last two fields ask for state and city.", "es": "Destino final. Las dos últimas casillas indican el estado y la ciudad." } }
       ]
     },
     {
-      "file": "shed.png", "approved": true,
-      "caption": { "en": "The old boathouse", "es": "El antiguo cobertizo" },
+      "file": "harbor.jpg", "approved": true, "role": "chart", "subjects": ["a", "l"],
+      "caption": { "en": "New York Bay and Harbor, 1910", "es": "Bahía y puerto de Nueva York, 1910" },
       "boxes": [
-        { "rect": [42, 49, 16, 37], "text": { "en": "The door still bears the flood marks.", "es": "Quedan marcas de agua en la puerta." } }
+        { "rect": [23, 7.6, 26, 6.2], "text": { "en": "Coast Chart No. 120. The title identifies New York Bay and Harbor.", "es": "Carta costera n.º 120. El título identifica la bahía y el puerto de Nueva York." } },
+        { "rect": [31, 21, 11, 9.6], "text": { "en": "A compass rose marks bearings just west of the Hudson.", "es": "Una rosa de los vientos marca los rumbos al oeste del Hudson." } }
       ]
-    }
+    },
+    { "file": "portrait-a.jpg", "role": "portrait", "approved": true, "caption": { "en": "Julia Jackson, photographed by Julia Margaret Cameron", "es": "Julia Jackson, retratada por Julia Margaret Cameron" } },
+    { "file": "portrait-b.jpg", "role": "portrait", "approved": true, "caption": { "en": "John Herschel, photographed by Julia Margaret Cameron", "es": "John Herschel, retratado por Julia Margaret Cameron" } },
+    { "file": "mulberry.jpg", "role": "scene", "approved": true, "caption": { "en": "Mulberry Street, New York, circa 1900", "es": "Calle Mulberry, Nueva York, hacia 1900" } },
+    { "file": "baggage.jpg", "approved": true, "caption": { "en": "The baggage room at Ellis Island, 1905. Lewis Hine", "es": "Sala de equipajes de Ellis Island, 1905. Lewis Hine" } }
   ],
   "places": [
-    { "name": { "en": "Thimble Point", "es": "Punta Dedal" }, "lat": 43.31, "lon": -2.99, "approved": true, "note": "Start at the ferry landing." },
-    { "name": { "en": "Pear Orchard", "es": "El peral" }, "lat": 43.26, "lon": -2.89, "approved": true, "note": "Walk the old garden wall." },
-    { "name": { "en": "Red Thread Bay", "es": "Bahía del Hilo Rojo" }, "lat": 43.37, "lon": -2.82, "approved": true, "note": "Finish at the boathouse." }
+    { "name": "Bilbao", "lat": 43.26, "lon": -2.93, "region": "Biscay", "day": 1, "approved": true, "note": { "en": "Begin at the river. In the notebook, a red pencil line follows the water out to sea.", "es": "El recorrido empieza en el río. En el cuaderno, una línea roja sigue el agua hasta el mar." } },
+    { "name": "Getxo", "lat": 43.35, "lon": -3.01, "region": "Biscay", "day": 1, "approved": true, "note": { "en": "Drive north to the estuary and look back toward the cranes.", "es": "Sigue al norte hasta el estuario y mira hacia las grúas." } },
+    { "name": "Santander", "lat": 43.46, "lon": -3.81, "region": "Cantabria", "day": 2, "approved": true, "note": { "en": "Follow the coast west. Compare the shape of the bay with the sketch in the margin.", "es": "Sigue la costa hacia el oeste y compara la bahía con el dibujo del margen." } },
+    { "name": "Comillas", "lat": 43.39, "lon": -4.29, "region": "Cantabria", "day": 2, "approved": true, "note": { "en": "The second drive ends by the sea. Leave the car and walk down to the harbor.", "es": "El segundo día termina junto al mar. Deja el coche y baja al puerto a pie." } },
+    { "name": "Ellis Island", "lat": 40.7, "lon": -74.04, "region": "New York Harbor", "day": 3, "approved": true, "note": { "en": "A separate visit across the Atlantic. Take the ferry and look for the windows of the baggage room.", "es": "Otra visita al otro lado del Atlántico. Toma el ferry y busca las ventanas de la sala de equipajes." } },
+    { "name": "Mulberry Street", "lat": 40.72, "lon": -73.997, "region": "New York Harbor", "day": 3, "approved": true, "note": { "en": "Back on the mainland, walk the market street with the old photograph in hand.", "es": "Ya en tierra, recorre la calle del mercado con la foto antigua en la mano." } }
   ]
 }

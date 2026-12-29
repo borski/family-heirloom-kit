@@ -20,16 +20,19 @@ type Text struct {
 }
 
 type Person struct {
-	ID       string   `json:"id"`
-	Name     string   `json:"name"`
-	Living   bool     `json:"living"`
-	Sex      string   `json:"sex"`
-	Parents  []string `json:"parents"`
-	Born     int      `json:"born,omitempty"`
-	Died     int      `json:"died,omitempty"`
-	Bio      *Text    `json:"bio,omitempty"`
-	Personal *Text    `json:"personal,omitempty"`
-	Source   string   `json:"source,omitempty"`
+	ID             string   `json:"id"`
+	Name           string   `json:"name"`
+	Living         bool     `json:"living"`
+	Sex            string   `json:"sex"`
+	Parents        []string `json:"parents"`
+	Spouses        []string `json:"spouses,omitempty"`
+	Born           int      `json:"born,omitempty"`
+	Died           int      `json:"died,omitempty"`
+	Bio            *Text    `json:"bio,omitempty"`
+	Personal       *Text    `json:"personal,omitempty"`
+	Quote          *Text    `json:"quote,omitempty"`
+	ParentEvidence string   `json:"parentEvidence,omitempty"`
+	Source         string   `json:"source,omitempty"`
 }
 
 type Box struct {
@@ -38,26 +41,38 @@ type Box struct {
 }
 
 type Plate struct {
-	Caption Text   `json:"caption"`
-	Boxes   []Box  `json:"boxes"`
-	Src     string `json:"src,omitempty"`
+	Subjects []string `json:"subjects,omitempty"`
+	Role     string   `json:"role,omitempty"`
+	Caption  Text     `json:"caption"`
+	Boxes    []Box    `json:"boxes"`
+	Src      string   `json:"src,omitempty"`
+}
+
+type Chapter struct {
+	Title  Text  `json:"title"`
+	Body   Text  `json:"body"`
+	Plates []int `json:"plates"`
 }
 
 type Place struct {
-	Name Text    `json:"name"`
-	Lat  float64 `json:"lat"`
-	Lon  float64 `json:"lon"`
-	Note *Text   `json:"note,omitempty"`
+	Name   Text    `json:"name"`
+	Lat    float64 `json:"lat"`
+	Lon    float64 `json:"lon"`
+	Note   *Text   `json:"note,omitempty"`
+	Region string  `json:"region,omitempty"`
+	Day    int     `json:"day,omitempty"`
 }
 
 // A template can only see reviewed fields. Source paths and filters stay private.
 type Archive struct {
-	Title   Text     `json:"title"`
-	People  []Person `json:"people"`
-	Plates  []Plate  `json:"plates"`
-	Places  []Place  `json:"places"`
-	files   []string
-	filters []filter
+	Title    Text      `json:"title"`
+	People   []Person  `json:"people"`
+	Plates   []Plate   `json:"plates"`
+	Places   []Place   `json:"places"`
+	Chapters []Chapter `json:"chapters,omitempty"`
+	couples  [][2]string
+	files    []string
+	filters  []filter
 }
 
 func (a Archive) PlateFile(i int) string { return a.files[i] }
@@ -89,9 +104,13 @@ func filters(source object) []filter {
 		case object:
 			private = private || v["private"] == true || v["living"] == true
 			for k, item := range v {
-				if k != "id" && k != "parents" && k != "sex" {
-					walk(item, private || contact.MatchString(k))
+				// Schema-validated references and enums aren't strings from the
+				// private narrative. A reference to "a" must not erase every article.
+				switch k {
+				case "id", "parents", "spouses", "subjects", "sex", "role", "parentEvidence":
+					continue
 				}
+				walk(item, private || contact.MatchString(k))
 			}
 		}
 	}
@@ -249,6 +268,13 @@ func Read(data []byte) (Archive, error) {
 	for _, v := range list(source["people"]) {
 		p := v.(object)
 		person := Person{ID: ids[p["id"].(string)], Name: "Living", Living: hidden(p), Sex: "U", Parents: []string{}}
+		for _, other := range list(p["spouses"]) {
+			id := other.(string)
+			a.couples = append(a.couples, [2]string{person.ID, ids[id]})
+			if !person.Living && eligible[id] {
+				person.Spouses = append(person.Spouses, ids[id])
+			}
+		}
 		for _, id := range list(p["parents"]) {
 			person.Parents = append(person.Parents, ids[id.(string)])
 		}
@@ -259,6 +285,8 @@ func Read(data []byte) (Archive, error) {
 			}
 			person.Born, person.Died = year(p["born"]), year(p["died"])
 			person.Bio, person.Personal = a.text(p["bio"]), a.text(p["personal"])
+			person.Quote = a.text(p["quote"])
+			person.ParentEvidence = a.clean(p["parentEvidence"])
 			person.Source = a.clean(p["source"])
 		}
 		a.People = append(a.People, person)
@@ -279,7 +307,10 @@ func Read(data []byte) (Archive, error) {
 		if !approved(item) {
 			continue
 		}
-		plate := Plate{Caption: *a.text(item["caption"]), Boxes: []Box{}}
+		plate := Plate{Role: a.clean(item["role"]), Caption: *a.text(item["caption"]), Boxes: []Box{}}
+		for _, id := range list(item["subjects"]) {
+			plate.Subjects = append(plate.Subjects, ids[id.(string)])
+		}
 		for _, v := range list(item["boxes"]) {
 			box := v.(object)
 			if box["private"] == true || box["living"] == true {
@@ -294,10 +325,23 @@ func Read(data []byte) (Archive, error) {
 		a.files = append(a.files, item["file"].(string))
 		a.Plates = append(a.Plates, plate)
 	}
+	for _, value := range list(source["chapters"]) {
+		item := value.(object)
+		c := Chapter{Title: *a.text(item["title"]), Body: *a.text(item["body"]), Plates: []int{}}
+		for _, file := range list(item["plates"]) {
+			if i := slices.Index(a.files, file.(string)); i >= 0 {
+				c.Plates = append(c.Plates, i)
+			}
+		}
+		a.Chapters = append(a.Chapters, c)
+	}
 	for _, value := range list(source["places"]) {
 		item := value.(object)
 		if approved(item) {
-			a.Places = append(a.Places, Place{*a.text(item["name"]), item["lat"].(float64), item["lon"].(float64), a.text(item["note"])})
+			a.Places = append(a.Places, Place{
+				Name: *a.text(item["name"]), Lat: item["lat"].(float64), Lon: item["lon"].(float64),
+				Note: a.text(item["note"]), Region: a.clean(item["region"]), Day: year(item["day"]),
+			})
 		}
 	}
 	return a, nil
@@ -311,7 +355,7 @@ func (a Archive) Viewer(full bool) Archive {
 		public[p.ID] = !p.Living
 	}
 	people := a.People
-	a.People = nil
+	a.People = []Person{}
 	for _, p := range people {
 		if !full && p.Living {
 			continue
@@ -319,6 +363,9 @@ func (a Archive) Viewer(full bool) Archive {
 		p.Personal = nil
 		if !full {
 			p.Parents = slices.DeleteFunc(slices.Clone(p.Parents), func(id string) bool { return !public[id] })
+			if len(p.Parents) == 0 {
+				p.ParentEvidence = ""
+			}
 		}
 		a.People = append(a.People, p)
 	}

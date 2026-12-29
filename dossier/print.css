@@ -1,0 +1,27 @@
+.memorial h2 { margin-top: 0 }
+.memorial > p { max-width: none }
+.memorial > p { display: flow-root }
+.memorial table { border-collapse: collapse }
+.memorial table { width: 100% }
+.memorial table { margin: .22in 0 }
+.memorial table { font-size: 11pt }
+.memorial :is(th,td) { border-block: var(--hairline) }
+.memorial :is(th,td) { padding: .05in .08in }
+.memorial th { text-align: left }
+.memorial th { color: var(--accent) }
+.memorial th { width: 24% }
+.memorial th { font: 600 9pt var(--sans) }
+.memorial .print-image img { max-height: 3.96in }
+.memorial .mat { margin: .16in 0 .1in }
+.memorial .caption { font: 9.5pt/1.36 var(--sans) }
+.memorial ol { padding-left: .24in }
+.memorial li { margin: .09in 0 }
+.memorial li::marker { color: var(--accent) }
+.memorial :is(li,aside p,.letter p) { font-size: 11pt }
+.letter { margin-top: .25in }
+.letter { border: 3pt double var(--brass) }
+.letter { padding: .25in .32in }
+.letter { background: var(--mat) }
+.letter p { white-space: pre-line }
+.letter p { margin-top: .17in }
+.letter p { line-height: 1.36 }

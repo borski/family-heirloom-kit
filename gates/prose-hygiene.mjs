@@ -3,7 +3,7 @@ const common = [
   ['stock phrase', /\b(?:tapestry|delv(?:e[ds]?|ing)|leverage[ds]?|testament to|quietly|rich history|stands as|in the heart of|woven into|journey through|remarkably)\b/i],
   ['research jargon', /\b(?:research wave|confidence score|archive metadata|GEDCOM|MCP|source packet|evidence wave|OCR|blind read|provenance chain)\b/i]
 ]
-const first = /\b(?:I|my|mine|myself|we|us|our|ours|ourselves)\b/i
+const first = /\b(?:I|me|my|mine|myself|we|us|our|ours|ourselves)\b/i
 const second = /\b(?:you|your|yours|yourself|yourselves)\b/i
 
 export function lint(text, voice = 'chronicle') {
@@ -20,6 +20,7 @@ export function lint(text, voice = 'chronicle') {
 export function checkProse(archive, voice) {
   const en = text => typeof text === 'string' ? text : text?.en
   const text = archive.people.filter(p => !p.living).map(p => en(voice === 'personal' ? p.personal ?? p.bio : p.bio))
+    .concat((archive.chapters ?? []).map(chapter => en(chapter.body)))
     .filter(Boolean).join('\n')
   const issues = lint(text, voice)
   if (issues.length) throw new Error(issues.join('\n'))

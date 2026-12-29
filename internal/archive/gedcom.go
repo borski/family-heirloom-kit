@@ -38,11 +38,8 @@ func (a Archive) GEDCOM() ([]byte, error) {
 	}
 	var families []*family
 	byParents := map[string]*family{}
-	for _, p := range a.People {
-		if len(p.Parents) == 0 {
-			continue
-		}
-		ids := slices.Clone(p.Parents)
+	familyFor := func(parents []string) (*family, error) {
+		ids := slices.Clone(parents)
 		slices.Sort(ids)
 		key := strings.Join(ids, ",")
 		f := byParents[key]
@@ -51,7 +48,7 @@ func (a Archive) GEDCOM() ([]byte, error) {
 			byParents[key] = f
 			families = append(families, f)
 			roles := map[string]bool{}
-			for _, id := range p.Parents {
+			for _, id := range parents {
 				sex := byID[id].Sex
 				role := "HUSB"
 				if sex == "F" || sex == "U" && (roles["HUSB"] || slices.ContainsFunc(ids, func(k string) bool { return byID[k].Sex == "M" })) {
@@ -65,8 +62,23 @@ func (a Archive) GEDCOM() ([]byte, error) {
 				links[id] = append(links[id], "1 FAMS "+f.ref)
 			}
 		}
+		return f, nil
+	}
+	for _, p := range a.People {
+		if len(p.Parents) == 0 {
+			continue
+		}
+		f, err := familyFor(p.Parents)
+		if err != nil {
+			return nil, err
+		}
 		f.lines = append(f.lines, "1 CHIL "+ref[p.ID])
 		links[p.ID] = append(links[p.ID], "1 FAMC "+f.ref)
+	}
+	for _, couple := range a.couples {
+		if _, err := familyFor(couple[:]); err != nil {
+			return nil, err
+		}
 	}
 	var out bytes.Buffer
 	out.WriteString(header)
@@ -74,7 +86,11 @@ func (a Archive) GEDCOM() ([]byte, error) {
 		if unsafeName.MatchString(p.Name) || utf8.RuneCountInString(p.Name) > 120 {
 			return nil, errors.New("unsafe GEDCOM name")
 		}
-		fmt.Fprintf(&out, "0 %s INDI\r\n1 NAME %s\r\n1 SEX %s\r\n", ref[p.ID], p.Name, p.Sex)
+		name := strings.TrimSpace(p.Name)
+		if i := strings.LastIndexByte(name, ' '); !p.Living && i >= 0 {
+			name = name[:i+1] + "/" + name[i+1:] + "/"
+		}
+		fmt.Fprintf(&out, "0 %s INDI\r\n1 NAME %s\r\n1 SEX %s\r\n", ref[p.ID], name, p.Sex)
 		if !p.Living {
 			if p.Born != 0 {
 				fmt.Fprintf(&out, "1 BIRT\r\n2 DATE %04d\r\n", p.Born)
@@ -263,6 +279,11 @@ func ImportGEDCOM(data []byte) ([]byte, error) {
 				return nil, errors.New("missing family member")
 			}
 			parents = append(parents, refs[key].person["id"].(string))
+		}
+		if len(parents) == 2 {
+			p := refs[r.parents[0]].person
+			spouses, _ := p["spouses"].([]string)
+			p["spouses"] = append(spouses, parents[1])
 		}
 		for _, key := range r.children {
 			if refs[key] == nil || refs[key].person == nil || linked[key] {

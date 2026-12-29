@@ -29,12 +29,13 @@ export function fromVault(dir) {
       name: fields.name || note.match(/^# (.+)$/m)?.[1] || 'Unknown',
       sex: fields.sex || 'U',
       living: fields.living !== 'false',
-      parents: (fields.parents ?? '').replace(/^\[|\]$/g, '').split(',').map(s => s.trim()).filter(Boolean)
+      parents: (fields.parents ?? '').replace(/^\[|\]$/g, '').split(',').map(s => s.trim()).filter(Boolean),
+      spouses: (fields.spouses ?? '').replace(/^\[|\]$/g, '').split(',').map(s => s.trim()).filter(Boolean)
     }
     if (fields.private) person.private = fields.private !== 'false'
     if (fields.born) person.born = Number(fields.born)
     if (!person.living && fields.died) person.died = Number(fields.died)
-    for (const key of ['bio', 'personal', 'source']) if (fields[key]) person[key] = fields[key]
+    for (const key of ['bio', 'personal', 'source', 'quote', 'parentEvidence']) if (fields[key]) person[key] = fields[key]
     people.push(person)
   }
   return validate({ title: 'Family archive', people })

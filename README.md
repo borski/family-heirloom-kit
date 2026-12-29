@@ -8,25 +8,33 @@ offline, a book they can print and a map they can take on the road.
 OpenCode, Antigravity, Codex and Claude Code can share the same files and task
 board. Building an edition doesn't need an account, model or web server.
 
-[Install the kit](#install-one-binary) · [Try the demo](#try-it-outside-the-checkout) · [Find records](docs/ARCHIVE-PLAYBOOK.md) · [Assign research](docs/MODEL-ROUTING.md)
+[Install the kit](#install-one-binary) · [Try the demo](#try-it-outside-the-checkout) · [One person](#remember-one-person) · [Find records](docs/ARCHIVE-PLAYBOOK.md) · [Assign research](docs/MODEL-ROUTING.md)
 
 ## Meet the fictional demo family
 
-![Vilna Press chronicle with Eva's fan chart and the path to Hugo](docs/screenshots/web-vilna-press.png)
+![Vilna Press chronicle with brass globe and historical portraits](docs/screenshots/web-vilna-press.png)
 
-*Pick an ancestor in Vilna Press. The ladder shows how Eva and Hugo share a father.*
+*Choose a stop or turn the globe. The route crosses the Atlantic.*
 
-![Nordic Clay scan reader with the sail highlighted above three overlapping lifespans](docs/screenshots/web-nordic-clay.png)
+![Nordic Clay scan reader with a marked passenger manifest](docs/screenshots/web-nordic-clay.png)
 
-*Point to the sail to find the red pennant. The bars below show who lived at the same time.*
+*Read the handwritten ship name, then switch to Spanish. The images are period illustrations, not evidence about this household.*
 
-![Four US Letter pages showing the cover, ferry, Eva's story and boathouse](docs/screenshots/book-spreads.png)
+![Two US Letter editions with photographic covers, a chapter and marked records](docs/screenshots/book-spreads.png)
 
-*The same family in print. Vilna Press on the left, Nordic Clay on the right.*
+*The same family in print. Vilna Press above, Nordic Clay below.*
 
-![Offline atlas with a numbered route and notes for all three stops](docs/screenshots/heritage-atlas.png)
+![Offline atlas with the Atlantic crossing, numbered stops and field notes](docs/screenshots/heritage-atlas.png)
 
-*Start at the ferry landing, walk the orchard wall and finish at the boathouse.*
+*Filter the itinerary by day or region. Driving days on opposite coasts are separate visits.*
+
+![The GitHub Pages showcase with a live binding selector](docs/screenshots/github-pages.png)
+
+The [showcase source](docs-site/) is separate from private editions. Its Pages
+target is `https://borski.github.io/family-heirloom-kit/`. `go run ./cmd/showcase`
+builds a fresh `.checks-showcase/` from embedded demo inputs only. Move a prior
+preview aside before rebuilding. The Pages workflow is manually triggered.
+It never uploads a project's `dist/`, GEDCOM, fuller tree, Worker or intake form.
 
 ## Install one binary
 
@@ -66,17 +74,38 @@ heirloom atlas
 ```
 
 Open `dist/index.html`. The fictional demo has
-12 deceased relatives, two living people and two original illustrations.
+12 deceased relatives, two living people and [six historical illustrations](examples/demo-family/ATTRIBUTION.md).
 Pick an ancestor in the fan chart. The relationship ladder follows the shortest
 public path to a second relative. Tap the frames on a scan to read notes.
 The lifespan horizon puts everyone on one time scale.
 
 `index.html` omits living people and their links. `full.html` keeps the links
 under anonymous `Living` records. Neither edition contains the original tree.
-`build` also writes `viewer.js`, `book.html`, `atlas.html`, `family.ged` and
+`build` also writes `viewer.js`, `globe.js`, `book.html`, `atlas.html`, `atlas.js`, `family.ged` and
 the Pages `_worker.js`. The site switches between English and Spanish with
 an English fallback. The book and atlas use English. `book` adds `book.pdf`.
-Rebuilding the site removes an old PDF. Print last.
+Rebuilding the site removes an old PDF. Print last. Keep the scripts next to
+the HTML files. The globe uses bundled Three.js and Natural Earth land outlines
+without a network request. A flat map takes over without WebGL. The language
+switch appears only if reviewed Spanish text is present.
+
+## Remember one person
+
+![Four pages of a fictional memorial from portrait to request letter](docs/screenshots/dossier-spread.png)
+
+```sh
+heirloom dossier init ../memorial
+cd ../memorial
+heirloom dossier build --theme=vilna-press --lang=en
+heirloom dossier build --theme=nordic-clay --lang=es
+```
+
+The [single-person example](examples/demo-dossier/) uses one deceased person,
+an approved portrait and two annotated records. Edit `dossier.json` and approve
+the text for each requested language. Additional languages need an explicit
+edition. This is a research and layout template, not a lookup or translation
+service. It writes only `dist/dossier.pdf`, replacing the previous four-page
+edition after the checks pass. The request letter stays on paper.
 
 ## Find records and manage sign-ins
 
@@ -141,7 +170,7 @@ in your private project.
 ## Bring your own records
 
 Keep originals outside the project. `init` creates a private `archive.json`,
-two demo plates, `case/`, a schema, agent guides and a `.gitignore` that
+six demo plates, `case/`, a schema, agent guides and a `.gitignore` that
 ignores everything. Nothing is encrypted. Pick one importer. It can replace
 the untouched demo, never an edited archive. Keep a separate backup first.
 
@@ -159,10 +188,12 @@ bun importers/from-vault.mjs private/notes > private/notes.json
 ```
 
 The GEDCOM reader takes a UTF-8 [5.5.1](https://gedcom.io/specifications/ged551-with-inline-errata.html)
-subset. It reads individual names, sex, birth and death years, and parent links
+subset. It reads individual names, sex, birth and death years, parent and partner links
 from family records. It treats a person as living unless it finds `DEAT Y` or
 a dated death. Check dates, alternate parents and disconnected branches by hand.
-It doesn't import marriage records, notes, citations or media.
+It preserves the pair in a two-partner family even without children. That
+link doesn't prove a marriage. It doesn't import marriage events, notes,
+citations or media.
 
 For Markdown vaults, map your project's fields to this small front matter
 format. The importer walks subfolders, skips files without front matter and
@@ -194,6 +225,18 @@ width, height]` as percentages of the plate. Place names and story text can
 be strings or objects with `en` and `es` fields. Stops need explicit approval.
 Add `subjects` with a list of person IDs to a plate or stop. The builder skips
 the entire item if any subject is living, private or unknown.
+
+Use `role: "portrait"` on up to two cover pictures, `"scene"` on an opening
+photograph, and `"scan"` or `"chart"` for records. The first person opens
+the book. Optional `quote` and `source` fields supply a pull quote and citation.
+`spouses` takes person IDs, even if the couple has no children. A link from
+either partner is enough. `parentEvidence` rates the links to the listed
+parents as `documented`, `reported` or `uncertain`. The path finder reports
+missing ratings as unassessed. `chapters` takes objects with `id`, `title`,
+`body` and optional `plates` listing filenames. Only approved plates appear.
+The print chapter shows the first plate and references the others by number.
+The GEDCOM export wraps the last word of a multiword public name in slashes.
+Check compound surnames and naming order before importing elsewhere.
 
 ```sh
 heirloom verify
@@ -232,10 +275,11 @@ The Go PDF check requires US Letter, one page per sheet, embedded fonts
 and a title matching the reviewed archive. It rejects unexpected author
 metadata and local file links. Split a long story before printing.
 
-The atlas draws a vector route from approved coordinates. It doesn't calculate
-driving directions. Only the online links open [Esri World_Street_Map](https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer)
-tiles. Opening a link discloses the area to Esri. The kit never downloads a
-tile set for print or offline use.
+The atlas draws Natural Earth coastlines and a vector route from approved
+coordinates. Add a `region` and a positive `day` number to each stop in
+visiting order. Search and filter to isolate a drive. Lines aren't road
+directions. Choosing Esri streets, terrain or imagery, or opening an online
+tile, discloses the area to Esri. Printing returns to the offline vector map.
 
 ## Work together
 
@@ -332,6 +376,10 @@ bun gates/exif-strip.mjs private/print.jpg
 bun gates/prose-hygiene.mjs private/chapter.txt --voice chronicle
 ```
 
+JPEGs with JFIF headers also trigger the metadata check. Review the named
+files and the evidence manifest, then run `heirloom verify --strip --write`
+on approved working copies only. This also updates the case manifest.
+If `case/` is empty, omit `--write` and run `heirloom verify --strip`.
 The image gate removes JPEG application segments and comments, PNG metadata
 and trailing bytes. Check rotation and color after stripping. It doesn't blur
 faces or remove text from pixels. The prose check targets English narration.

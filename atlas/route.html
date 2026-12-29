@@ -1,9 +1,13 @@
-<svg viewBox="0 0 720 380" role="img" aria-label="Numbered itinerary in geographic order, north up">
+<svg viewBox="0 0 720 380" aria-label="Numbered itinerary in geographic order, north up">
   <defs><pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
-    <path d="M40 0H0V40" fill="none" stroke="currentColor" opacity=".3"/></pattern></defs>
+    <path d="M40 0H0V40" fill="none" stroke="currentColor" opacity=".19"/></pattern></defs>
+  <path id="land" fill-rule="evenodd" vector-effect="non-scaling-stroke"/>
   <rect width="720" height="380" fill="url(#grid)"/>
-  <path d="M696 52V15L688 29M696 15L704 29" stroke="currentColor" fill="none"/>
-  <text x="696" y="73" text-anchor="middle" fill="currentColor">N</text>
+  <g id="tiles"></g>
+  <g transform="translate(660 68)" class="compass"><circle r="27"/><circle r="22"/>
+    <path d="M0 -33L6 -6L32 0L6 6L0 33L-6 6L-32 0L-6 -6Z"/>
+    <path d="M0 -33L6 -6L0 0L-6 -6Z" fill="currentColor"/>
+    <text y="-37" text-anchor="middle" fill="currentColor">N</text></g>
   <polyline points="{{.Points}}" fill="none" stroke="var(--accent)" stroke-width="3" stroke-dasharray="6 5"/>
-  {{.Markers}}
+  <g id="leaders"></g><g id="pins">{{.Markers}}</g>
 </svg>

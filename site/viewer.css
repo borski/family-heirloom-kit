@@ -3,7 +3,9 @@
 .spread { align-items: center }
 .spread { gap: 1.5rem var(--gap) }
 .fan { width: 100% }
-.fan { font: 16px var(--display) }
+.fan { max-height: 32rem }
+.fan:not(:has(a)) { max-height: 12rem }
+.fan { font: 21px var(--display) }
 .fan { text-anchor: middle }
 .fan path { fill: color-mix(in srgb, var(--accent) 14%, var(--paper)) }
 .fan path { stroke: var(--paper) }
@@ -32,14 +34,178 @@
 .reader { position: relative }
 .reader img { width: 100% }
 .reader button { position: absolute }
-.reader button { border: 2px dashed var(--paper) }
-.reader button { outline: 1px solid var(--ink) }
+.reader button { border: 2px solid var(--accent) }
+.reader button { outline: 1px solid var(--gilt) }
+.reader button { padding: 0 }
+.reader button b { position: absolute }
+.reader button b { top: -.72rem }
+.reader button b { left: -.72rem }
+.reader button b { width: 1.46rem }
+.reader button b { height: 1.46rem }
+.reader button b { background: var(--accent) }
+.reader button b { color: var(--mat) }
+.reader button b { border-radius: 50% }
+.reader button b { font: 600 .85rem/1.46rem var(--sans) }
 .reader button { background: transparent }
 .reader button { min-height: 0 }
-.reader button:is(:hover,:focus,.active) { background: color-mix(in srgb, var(--paper) 30%, transparent) }
+.reader button:is(:hover,:focus,.active) { background: #f8be4038 }
+.reader button:is(:hover,:focus,.active) { box-shadow: 0 0 20px #e9be57 }
 .reader button:is(:hover,:focus,.active) { outline: 3px solid var(--accent) }
 .reader button:is(:hover,:focus,.active) { border-style: solid }
 .notes { min-height: 3.25em }
+.notes { color: var(--accent) }
+.notes { font: italic 1.4rem/1.32 var(--display) }
+.plate-index button { display: block }
+.plate-index button { width: 100% }
+.plate-index button { text-align: left }
+.plate-index button { border-width: 0 0 1px }
+.plate-index button { background: transparent }
+.plate-index button b { margin-right: .8rem }
+.plate-index button:is([aria-pressed=true],:hover) { background: var(--cloth) }
+.plate-index button:is([aria-pressed=true],:hover) { color: var(--mat) }
+#gallery { margin-top: 1.5rem }
+#gallery figure { margin: 0 }
+#gallery { align-items: start }
+.horizon rect { fill: var(--cloth) }
+.horizon:nth-child(even) rect { fill: var(--accent) }
+.horizon line { stroke: var(--brass) }
+.masthead, .masthead * { box-sizing: border-box }
+body { padding: 0 }
+body { max-width: none }
+body { border-top: .3rem solid var(--accent) }
+nav, main, footer, .hero, .journey { width: min(92%,80rem) }
+nav, main, footer, .hero, .journey { margin-inline: auto }
+nav { padding: .86rem 0 }
+nav a { color: var(--ink) }
+nav a { text-decoration: none }
+nav a:hover { text-decoration: underline }
+.brand { font: 1.45rem var(--display) }
+.brand { border-right: var(--hairline) }
+.brand { padding-right: 1.6rem }
+button, select { border: var(--hairline) }
+button, select { background: var(--mat) }
+nav #language { color: var(--accent) }
+nav #language:hover { color: var(--mat) }
+.masthead { background: var(--cloth) }
+.masthead { color: var(--mat) }
+.masthead { border-block: 4px double var(--brass) }
+.masthead { padding-block: clamp(1rem,2.8vw,2.8rem) 0 }
+.hero { display: grid }
+.hero { grid-template-columns: 1fr minmax(0, .92fr) }
+.hero { gap: clamp(1rem,3vw,4rem) }
+.hero { align-items: center }
+.hero { padding-bottom: 1.6rem }
+.title { padding: 1rem 0 1rem 1vw }
+.cameos { display: flex }
+.cameos { gap: 1.22rem }
+.cameos { margin-bottom: 2.05rem }
+.cameos:empty { display: none }
+.cameos img { width: clamp(5.2rem,8.4vw,8.3rem) }
+.cameos img { aspect-ratio: 4/5 }
+.cameos img { object-fit: cover }
+.cameos img { border-radius: 50% }
+.cameos img { outline: 1px solid var(--gilt) }
+.cameos img { outline-offset: 4px }
+.cameos img { border: 2px solid var(--brass) }
+.masthead .folio, .masthead a { color: var(--gilt) }
+.folio { font-size: .79rem }
+.folio { letter-spacing: .2em }
+.folio { font-weight: 600 }
+h1 { margin: .28em 0 .42em }
+h1 { line-height: 1.02 }
+h1 { font-size: clamp(3.25rem,6vw,5.65rem) }
+h2 { letter-spacing: -.025em }
+.explore { font: italic 1.4rem var(--display) }
+.journey { border-top: 1px solid color-mix(in srgb,var(--gilt) 52%,transparent) }
+.journey { display: flex }
+.journey { align-items: center }
+.journey { gap: 2rem }
+.journey { padding: 1.12rem 1vw }
+.journey p { margin: 0 }
+.journey p { font: italic 1.13rem/1.4 var(--display) }
+.journey label { display: flex }
+.journey label { align-items: center }
+.journey label { gap: 1rem }
+.journey label { flex-shrink: 0 }
+#fly { background: var(--cloth) }
+#fly { color: var(--mat) }
+#fly { border-color: var(--brass) }
+.globe-host { position: relative }
+.globe-host { width: min(100%,35rem) }
+.globe-host { margin-inline: auto }
+.globe-host canvas { width: 100% }
+.globe-host canvas { aspect-ratio: 1 }
+.globe-host canvas { display: block }
+.globe-host canvas { cursor: grab }
+.globe-host canvas { touch-action: none }
+.globe-host canvas:active { cursor: grabbing }
+.pin { width: 1.78rem }
+.pin { height: 1.78rem }
+.pin { min-height: 0 }
+.pin { padding: 0 }
+.pin { border: 2px solid var(--gilt) }
+.pin { background: var(--cloth) }
+.pin { color: var(--mat) }
+.pin { border-radius: 50% }
+.pin { font: 600 .84rem var(--sans) }
+.pin:is([aria-pressed=true],:hover,:focus) { background: #971f2e }
+.pin:is([aria-pressed=true],:hover,:focus) { z-index: 2 }
+.pin:is(:hover,:focus) { outline: 2px solid var(--mat) }
+[data-mode=globe] .pin { position: absolute }
+[data-mode=globe] .pin { transform: translate(-50%,-50%) }
+[data-mode=globe] .pin::before { content: "" }
+[data-mode=globe] .pin::before { position: absolute }
+[data-mode=globe] .pin::before { top: 50% }
+[data-mode=globe] .pin::before { left: 50% }
+[data-mode=globe] .pin::before { width: var(--stem) }
+[data-mode=globe] .pin::before { background: var(--cloth) }
+[data-mode=globe] .pin::before { height: 1px }
+[data-mode=globe] .pin::before { transform-origin: left center }
+[data-mode=globe] .pin::before { transform: rotate(var(--turn)) }
+[data-mode=globe] .pin::before { clip-path: inset(0 0 0 14px) }
+[data-mode=globe] .pin::before { pointer-events: none }
+[data-mode=map] { text-align: center }
+[data-mode=map] svg { margin-bottom: 1.4rem }
+[data-mode=map] .pin { margin-inline: .2rem }
+#family, #kin { margin-block: var(--gap) }
+#family .controls { margin-bottom: 2rem }
+#family .controls .folio { margin-right: auto }
+#kin { padding-block: 2rem }
+#kin { border-top: var(--rule) }
+#kin, .chapter { grid-template-columns: minmax(0,1fr) minmax(0,1fr) }
+#selected { margin-top: .3rem }
+footer { padding-bottom: 3rem }
+.weak { border-top: var(--hairline) }
+.weak { padding-top: 1rem }
+.weak span { display: block }
+.chapter { padding-top: 2rem }
+.chapter p { white-space: pre-line }
+.chapter p::first-letter { font: 4rem/.87 var(--display) }
+.chapter p::first-letter { float: left }
+.chapter p::first-letter { color: var(--accent) }
+.chapter p::first-letter { margin-right: .38rem }
+.chapter img { max-height: 31rem }
+.chapter img { margin-inline: auto }
+.chapter img, .reader { outline: var(--hairline) }
+.chapter img, .reader { border: .76rem solid var(--mat) }
+.chapter figcaption { text-align: center }
+.fan-column { align-self: start }
+.fan-column { margin: 0 }
+.fan-column { min-width: 0 }
+.fan-column figcaption { text-align: center }
 @media (max-width: 48rem) {
-  .spread { grid-template-columns: minmax(0, 1fr) }
+  .spread, .hero, #kin { grid-template-columns: minmax(0, 1fr) }
+  nav, nav .controls { gap: .6rem 1rem }
+  .brand { width: 100% }
+  .brand { border: 0 }
+  .journey, .journey label { display: grid }
+  .journey, .journey label { gap: .6rem }
+  .globe-host { width: min(100%,25rem) }
+  #family .controls .folio { width: 100% }
+  .title { padding-inline: .4rem }
+  nav .controls label { font-size: 0 }
+  .reader { border-width: .34rem }
+  .reader button b { width: 1rem }
+  .reader button b { height: 1rem }
+  .reader button b { line-height: 1rem }
 }

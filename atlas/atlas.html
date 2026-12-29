@@ -2,16 +2,32 @@
 <html lang="en" data-theme="{{.Theme}}"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer"><title>Heritage road trip</title>
-<style>{{.CSS}}
-svg { width: 100% }
-svg { max-height: 50vh }
-li { margin-bottom: 1.5rem }
-@page { size: letter }
-</style>
-<header><span class="folio">{{.Title}}</span><h1>Heritage road trip</h1></header>
-<main><figure>{{.Route}}<figcaption>Stops in visiting order. Lines connect locations, not roads.</figcaption></figure>
-<ol>{{.Stops}}</ol></main>
-<footer class="screen"><small>Online tiles only: <a rel="noreferrer" href="{{.Street}}">Esri World_Street_Map</a>.
+<style>{{.CSS}}</style><body>
+<header><div><div class="folio">{{.Title}}</div><h1>Heritage road trip</h1>
+<p>A field atlas of the places in the family record.</p></div>{{.Photo}}</header>
+<main>
+  <nav class="screen" aria-label="Itinerary">
+    <div class="controls"><label>Find a stop <input id="search" type="search" placeholder="Place or note"></label>
+    <select id="region" aria-label="Region"><option value="">All regions</option></select>
+    <select id="day" aria-label="Driving day"><option value="">All days</option></select></div>
+    <button id="print">Print itinerary</button>
+  </nav>
+  <div class="layout">
+    <figure><div class="map-bar"><span class="folio">Route plate</span>
+      <select id="layer" class="screen" aria-label="Map layer">
+        <option value="">Offline map</option><option value="World_Street_Map">Esri streets</option>
+        <option value="World_Topo_Map">Esri terrain</option><option value="World_Imagery">Esri imagery</option>
+      </select></div>
+      <div id="map">{{.Route}}</div>
+      <figcaption id="legend" aria-live="polite">Natural Earth · Connecting lines are not driving directions.</figcaption>
+      <small class="screen">Online layers share the selected area with Esri.</small>
+    </figure>
+    <div class="itinerary"><h2>Field notes</h2><output id="count" aria-live="polite"></output>
+      <ol>{{.Stops}}</ol></div>
+  </div>
+</main>
+<footer class="screen"><small><a rel="noreferrer" href="{{.Street}}">Esri World_Street_Map</a>, World_Topo_Map and World_Imagery.
 Sources: Esri, HERE, Garmin, USGS, Intermap, INCREMENT P, NRCan, Esri Japan, METI, Esri China (Hong Kong),
-Esri Korea, Esri (Thailand), NGCC, © OpenStreetMap contributors and the GIS User Community.
-Opening a tile shares its area with the provider.</small></footer></html>
+Esri Korea, Esri (Thailand), NGCC, GEBCO, FAO, NPS, GeoBase, IGN, Kadaster NL, Ordnance Survey, Vantor,
+Earthstar Geographics, © OpenStreetMap contributors and the GIS User Community.</small></footer>
+<script src="atlas.js"></script></body></html>

@@ -22,7 +22,9 @@ import (
 )
 
 const usage = `Usage: heirloom COMMAND
+  version | --version
   init [DIR]
+  dossier init DIR | dossier build [--theme=vilna-press|nordic-clay|classic-folio] [--lang=en|es]
   eject TARGET
   auth login SITE-OR-URL | auth import FILE | auth status
   import gedcom FILE | import vault DIR
@@ -44,6 +46,35 @@ func run(args []string, out io.Writer) error {
 	}
 	cmd, args := args[0], args[1:]
 	switch cmd {
+	case "version", "--version":
+		_, err := fmt.Fprintln(out, "heirloom v0.2.0")
+		return err
+	case "dossier":
+		if len(args) == 2 && args[0] == "init" {
+			if err := assets.InitDossier(args[1]); err != nil {
+				return err
+			}
+			_, err := fmt.Fprintln(out, "Initialized dossier in", args[1])
+			return err
+		}
+		if len(args) == 0 || args[0] != "build" {
+			return errors.New(usage)
+		}
+		flags := flag.NewFlagSet("dossier build", flag.ContinueOnError)
+		flags.SetOutput(out)
+		theme := flags.String("theme", "vilna-press", "print theme")
+		lang := flags.String("lang", "en", "approved edition language")
+		if err := flags.Parse(args[1:]); err != nil {
+			return err
+		}
+		if flags.NArg() != 0 {
+			return errors.New(usage)
+		}
+		if err := publish.Dossier(".", *theme, *lang); err != nil {
+			return err
+		}
+		_, err := fmt.Fprintln(out, "Built dist/dossier.pdf")
+		return err
 	case "init":
 		dir := "."
 		if len(args) > 1 {
@@ -52,7 +83,11 @@ func run(args []string, out io.Writer) error {
 		if len(args) == 1 {
 			dir = args[0]
 		}
-		return assets.Init(dir)
+		if err := assets.Init(dir); err != nil {
+			return err
+		}
+		_, err := fmt.Fprintln(out, "Initialized project in", dir)
+		return err
 	case "eject":
 		if len(args) != 1 {
 			return errors.New("usage: heirloom eject TARGET")
@@ -118,10 +153,15 @@ func run(args []string, out io.Writer) error {
 		if err := publish.Run(cmd, opts); err != nil {
 			return err
 		}
-		if cmd == "verify" {
+		switch cmd {
+		case "verify":
 			fmt.Fprintln(out, "Passed: redact, exif, prose, gedcom, wave")
-		} else {
-			fmt.Fprintln(out, "Built in dist/")
+		case "book":
+			fmt.Fprintln(out, "Built dist/book.html and dist/book.pdf")
+		case "atlas":
+			fmt.Fprintln(out, "Built dist/atlas.html and dist/atlas.js")
+		case "build":
+			fmt.Fprintln(out, "Built dist/index.html, dist/full.html, dist/viewer.js, dist/globe.js, dist/atlas.html, dist/atlas.js, dist/book.html, dist/family.ged and dist/_worker.js")
 		}
 		return nil
 	}

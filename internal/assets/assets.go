@@ -40,7 +40,7 @@ func (l Loader) Eject(target string) error {
 	targets := []string{target}
 	if target == "templates" {
 		prefix = "templates/"
-		targets = []string{"site", "book", "atlas"}
+		targets = []string{"site", "book", "atlas", "dossier"}
 	}
 	if strings.HasPrefix(target, "templates/") {
 		prefix = "templates/"
@@ -74,23 +74,53 @@ func Init(dir string) error {
 	defer l.Close()
 	files := map[string][]byte{".gitignore": []byte("# Everything in this family project is private by default.\n*\n")}
 	for _, name := range []string{
-		"AGENTS.md", "README.md", "llms.txt", "mcp.example.json", "archive.schema.json",
+		"project/AGENTS.md", "project/README.md", "project/llms.txt", "mcp.example.json", "archive.schema.json",
 		"docs/SIGNUP-GUIDE.md", "docs/MODEL-ROUTING.md", "docs/ARCHIVE-PLAYBOOK.md",
 		"docs/screenshots/web-vilna-press.png", "docs/screenshots/web-nordic-clay.png",
 		"docs/screenshots/book-spreads.png", "docs/screenshots/heritage-atlas.png",
+		"docs/screenshots/dossier-spread.png", "docs/screenshots/github-pages.png",
 		"swarm/intake-interview.md", "swarm/blind-read.md",
-		"examples/demo-family/archive.json", "examples/demo-family/inlet.png", "examples/demo-family/shed.png",
+		"examples/demo-family/archive.json", "examples/demo-family/ATTRIBUTION.md",
+		"examples/demo-family/manifest.png", "examples/demo-family/harbor.jpg", "examples/demo-family/mulberry.jpg",
+		"examples/demo-family/portrait-a.jpg", "examples/demo-family/portrait-b.jpg", "examples/demo-family/baggage.jpg",
 	} {
 		b, err := kit.Defaults.ReadFile(name)
 		if err != nil {
 			return err
 		}
-		files[strings.TrimPrefix(name, "examples/demo-family/")] = b
+		files[strings.TrimPrefix(strings.TrimPrefix(name, "examples/demo-family/"), "project/")] = b
 	}
 	if err := l.create(files); err != nil {
 		return err
 	}
 	return l.MkdirAll("case", 0700)
+}
+
+func InitDossier(dir string) error {
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	l, err := Open(dir)
+	if err != nil {
+		return err
+	}
+	defer l.Close()
+	files := map[string][]byte{".gitignore": []byte("# A memorial is private by default.\n*\n")}
+	for _, name := range []string{
+		"examples/demo-dossier/dossier.json", "examples/demo-dossier/README.md",
+		"examples/demo-family/ATTRIBUTION.md", "examples/demo-family/manifest.png",
+		"examples/demo-family/harbor.jpg", "examples/demo-family/portrait-a.jpg",
+	} {
+		b, err := kit.Defaults.ReadFile(name)
+		if err != nil {
+			return err
+		}
+		if path.Base(name) == "README.md" {
+			b = []byte(strings.ReplaceAll(string(b), "../demo-family/ATTRIBUTION.md", "ATTRIBUTION.md"))
+		}
+		files[path.Base(name)] = b
+	}
+	return l.create(files)
 }
 
 func (l Loader) create(files map[string][]byte) error {
