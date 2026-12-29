@@ -55,12 +55,12 @@ func build() error {
 		}
 		return write(name, b)
 	}
-	for _, name := range []string{"index.html", "style.css", "showcase.js"} {
+	for _, name := range []string{"index.html", "attribution.html", "style.css", "showcase.js"} {
 		if err := copyFile(name, filepath.Join("docs-site", name)); err != nil {
 			return err
 		}
 	}
-	for _, name := range []string{"portrait-a.jpg", "portrait-b.jpg", "mulberry.jpg", "harbor.jpg", "ATTRIBUTION.md"} {
+	for _, name := range []string{"portrait-a.jpg", "portrait-b.jpg", "baggage.jpg", "mulberry.jpg", "harbor.jpg", "manifest.png", "ATTRIBUTION.md"} {
 		if err := copyFile(name, filepath.Join(project, name)); err != nil {
 			return err
 		}
@@ -108,6 +108,9 @@ func build() error {
 		return err
 	}
 	if err := copyFile("demo/dossier.pdf", filepath.Join(memorial, "dist", "dossier.pdf")); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(".checks-showcase"); err != nil {
 		return err
 	}
 	return os.Rename(out, ".checks-showcase")
