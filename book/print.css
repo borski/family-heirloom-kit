@@ -1,0 +1,29 @@
+@page { size: letter }
+@page { margin: .5in }
+body { padding: 0 }
+body { font-size: 12pt }
+body { width: 7.5in }
+.sheet { width: 7.5in }
+.sheet { height: 10in }
+.sheet { break-after: page }
+.sheet { padding: .4in .45in }
+.sheet { display: flex }
+.sheet { flex-direction: column }
+.sheet > * { flex-shrink: 0 }
+.sheet > :empty { display: none }
+.sheet:last-of-type { break-after: auto }
+.sheet h1 { font-size: 40pt }
+.sheet h2 { font-size: 28pt }
+.sheet footer { margin-top: auto }
+.sheet img { max-height: 4.8in }
+.sheet img { width: 100% }
+.sheet img { object-fit: contain }
+.sheet figure { margin: .2in 0 }
+@media screen {
+  .sheet { outline: var(--rule) }
+  .sheet { margin: .3in auto }
+}
+@media screen and (max-width: 7.5in) {
+  body, .sheet { width: 100% }
+  .sheet { height: auto }
+}

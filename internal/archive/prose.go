@@ -1,0 +1,59 @@
+package archive
+
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+)
+
+var common = []struct {
+	label string
+	re    *regexp.Regexp
+}{
+	{"punctuation", regexp.MustCompile(`[\x{2013}\x{2014}\x3b]`)},
+	{"stock phrase", regexp.MustCompile(`(?i)\b(tapestry|delv(e[ds]?|ing)|leverage[ds]?|testament to|quietly|rich history|stands as|in the heart of|woven into|journey through|remarkably)\b`)},
+	{"research jargon", regexp.MustCompile(`(?i)\b(research wave|confidence score|archive metadata|GEDCOM|MCP|source packet|evidence wave|OCR|blind read|provenance chain)\b`)},
+}
+var first = regexp.MustCompile(`(?i)\b(I|me|my|mine|myself|we|us|our|ours|ourselves)\b`)
+var second = regexp.MustCompile(`(?i)\b(you|your|yours|yourself|yourselves)\b`)
+
+func (p Person) Story(voice string) string {
+	if voice == "personal" && p.Personal != nil {
+		return p.Personal.EN
+	}
+	if p.Bio != nil {
+		return p.Bio.EN
+	}
+	return ""
+}
+
+func (a Archive) Prose(voice string) error {
+	if voice != "personal" && voice != "chronicle" {
+		return errors.New("voice must be personal or chronicle")
+	}
+	var issues []string
+	narrator := false
+	for _, p := range a.People {
+		if p.Living {
+			continue
+		}
+		text := p.Story(voice)
+		narrator = narrator || first.MatchString(text)
+		for _, check := range common {
+			if check.re.MatchString(text) {
+				issues = append(issues, fmt.Sprintf("%s: %s", p.ID, check.label))
+			}
+		}
+		if second.MatchString(text) || voice == "chronicle" && first.MatchString(text) {
+			issues = append(issues, p.ID+": narrator pronoun")
+		}
+	}
+	if voice == "personal" && !narrator {
+		issues = append(issues, "missing first person narrator")
+	}
+	if len(issues) != 0 {
+		return errors.New(strings.Join(issues, "\n"))
+	}
+	return nil
+}

@@ -1,5 +1,6 @@
 const data = JSON.parse(document.querySelector('#archive').textContent)
-const people = data.people.filter(p => !p.living)
+// Only the fuller edition includes anonymous links. Never show a living name.
+const people = data.people.filter(p => !p.living || (p.name === 'Living' && p.sex === 'U'))
 const byId = new Map(people.map(p => [p.id, p]))
 const links = new Map(people.map(p => [p.id, []]))
 for (const p of people) {

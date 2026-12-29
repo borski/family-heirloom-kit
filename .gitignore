@@ -1,4 +1,9 @@
 /dist/
+/heirloom
+/case/
+/.cache/
+cookies.txt
+cookies.json
 /.swarm/
 /private/
 /.checks-*/

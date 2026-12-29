@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en" data-theme="{{.Theme}}"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><title>Heritage road trip</title>
+<style>{{.CSS}}
+svg { width: 100% }
+svg { max-height: 50vh }
+li { margin-bottom: 1.5rem }
+@page { size: letter }
+</style>
+<header><span class="folio">{{.Title}}</span><h1>Heritage road trip</h1></header>
+<main><figure>{{.Route}}<figcaption>Stops in visiting order. Lines connect locations, not roads.</figcaption></figure>
+<ol>{{.Stops}}</ol></main>
+<footer class="screen"><small>Online tiles only: <a rel="noreferrer" href="{{.Street}}">Esri World_Street_Map</a>.
+Sources: Esri, HERE, Garmin, USGS, Intermap, INCREMENT P, NRCan, Esri Japan, METI, Esri China (Hong Kong),
+Esri Korea, Esri (Thailand), NGCC, © OpenStreetMap contributors and the GIS User Community.
+Opening a tile shares its area with the provider.</small></footer></html>

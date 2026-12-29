@@ -1,0 +1,117 @@
+package publish
+
+import (
+	"bytes"
+	"context"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"html"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+	"unicode/utf16"
+	"unicode/utf8"
+
+	"family-heirloom-kit/internal/browser"
+)
+
+var sheet = regexp.MustCompile(`(?s)<article class="sheet">(.*?)</article>`)
+var tags = regexp.MustCompile(`<[^>]*>`)
+var heading = regexp.MustCompile(`<h[12]>[^<]{121}`)
+var image = regexp.MustCompile(`<img\b[^>]*>`)
+
+func auditHTML(data []byte, expected int) error {
+	pages := sheet.FindAllSubmatch(data, -1)
+	if len(pages) != expected || !bytes.Contains(data, []byte("@page { size: letter }")) ||
+		!bytes.Contains(data, []byte(".sheet { break-after: page }")) || !bytes.Contains(data, []byte("height: 10in")) {
+		return errors.New("missing US Letter geometry, page or page break")
+	}
+	for i, p := range pages {
+		plain := html.UnescapeString(tags.ReplaceAllString(string(p[1]), ""))
+		if utf8.RuneCountInString(plain) > 1950 || heading.Match(p[1]) {
+			return fmt.Errorf("page %d exceeds the print budget", i+1)
+		}
+		for _, img := range image.FindAll(p[1], -1) {
+			if !bytes.HasPrefix(img, []byte(`<img src="data:image/`)) {
+				return fmt.Errorf("external plate on page %d", i+1)
+			}
+		}
+	}
+	return nil
+}
+
+func chrome(bin, profile string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	flags := []string{"--headless", "--disable-background-networking", "--disable-sync", "--no-first-run",
+		"--disable-extensions", "--host-resolver-rules=MAP * ~NOTFOUND", "--user-data-dir=" + profile}
+	out, err := exec.CommandContext(ctx, bin, append(flags, args...)...).Output()
+	if err != nil {
+		return nil, fmt.Errorf("Chromium print check failed: %w", err)
+	}
+	return out, nil
+}
+
+var pdfPage = regexp.MustCompile(`/Type\s*/Page\b`)
+var letter = regexp.MustCompile(`/MediaBox\s*\[\s*0 0 612 792\s*\]`)
+var pdfFont = regexp.MustCompile(`/FontFile[23]?\s+\d+ 0 R`)
+var fontDescriptor = regexp.MustCompile(`/Type\s*/FontDescriptor\b`)
+var privateMetadata = regexp.MustCompile(`(?i)/(?:Author|Subject|Keywords|Metadata|JavaScript|EmbeddedFile)\b|file://`)
+
+// Check the local Chromium PDF profile, not arbitrary third-party PDFs.
+func auditPDF(data []byte, pages int, title string) error {
+	if !bytes.HasPrefix(data, []byte("%PDF-")) || !bytes.HasSuffix(bytes.TrimSpace(data), []byte("%%EOF")) ||
+		len(pdfPage.FindAll(data, -1)) != pages || len(letter.FindAll(data, -1)) != pages {
+		return errors.New("unexpected PDF page count or paper size")
+	}
+	if fonts := len(pdfFont.FindAll(data, -1)); fonts == 0 || fonts != len(fontDescriptor.FindAll(data, -1)) {
+		return errors.New("PDF fonts are missing or not embedded")
+	}
+	// Skia writes ASCII literal strings or UTF-16BE hex strings.
+	title = strings.Join(strings.Fields(title), " ")
+	escaped := strings.NewReplacer(`\`, `\\`, `(`, `\(`, `)`, `\)`).Replace(title)
+	wide := []byte{0xfe, 0xff}
+	for _, n := range utf16.Encode([]rune(title)) {
+		wide = append(wide, byte(n>>8), byte(n))
+	}
+	hexTitle := strings.ToUpper(hex.EncodeToString(wide))
+	if privateMetadata.Match(data) || (!bytes.Contains(data, []byte("/Title ("+escaped+")")) &&
+		!bytes.Contains(data, []byte("/Title <"+hexTitle+">"))) {
+		return errors.New("unexpected PDF title or identifying metadata")
+	}
+	return nil
+}
+
+func printBook(stage string, pages int, title string) error {
+	bin, err := browser.Path()
+	if err != nil {
+		return err
+	}
+	profile, err := os.MkdirTemp("", "heirloom-print-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(profile)
+	doc := url.URL{Scheme: "file", Path: filepath.ToSlash(filepath.Join(stage, "book.html"))}
+	dom, err := chrome(bin, profile, "--window-size=1200,1200", "--virtual-time-budget=1500", "--dump-dom", doc.String()+"#audit")
+	if err != nil {
+		return err
+	}
+	if !bytes.Contains(dom, fmt.Appendf(nil, `data-checked="%d"`, pages)) {
+		return errors.New("Chromium detected overflow, an unreadable image, font or missing page")
+	}
+	target := filepath.Join(stage, "book.pdf")
+	if _, err := chrome(bin, profile, "--no-pdf-header-footer", "--print-to-pdf="+target, doc.String()); err != nil {
+		return err
+	}
+	data, err := os.ReadFile(target)
+	if err != nil {
+		return err
+	}
+	return auditPDF(data, pages, title)
+}

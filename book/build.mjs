@@ -1,51 +1,10 @@
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { readFileSync, renameSync, rmSync } from 'node:fs'
-import { css, en, escape, load, options } from '../lib/archive.mjs'
+import { css, en, escape, load, options, read, render } from '../lib/archive.mjs'
 import { checkProse } from '../gates/prose-hygiene.mjs'
 import { assertCleanZeroLeak } from '../gates/redact.mjs'
 import { auditHTML, auditLayout, chrome } from './audit.mjs'
-
-const style = `
-@page { size: letter }
-@page { margin: .5in }
-body { padding: 0 }
-body { font-size: 12pt }
-body { width: 7.5in }
-.sheet { width: 7.5in }
-.sheet { height: 10in }
-.sheet { break-after: page }
-.sheet { padding: .4in .45in }
-.sheet { display: flex }
-.sheet { flex-direction: column }
-.sheet > * { flex-shrink: 0 }
-.sheet:last-child { break-after: auto }
-.sheet h1 { font-size: 40pt }
-.sheet h2 { font-size: 28pt }
-.sheet footer { margin-top: auto }
-.sheet img { max-height: 4.8in }
-.sheet img { width: 100% }
-.sheet img { object-fit: contain }
-.sheet figure { margin: .2in 0 }
-@media screen {
-  .sheet { outline: var(--rule) }
-  .sheet { margin: .3in auto }
-}
-@media screen and (max-width: 7.5in) {
-  body, .sheet { width: 100% }
-  .sheet { height: auto }
-}`
-
-const measure = `
-if (location.hash === '#audit') window.addEventListener('load', async () => {
-  await document.fonts.ready
-  const pages = [...document.querySelectorAll('.sheet')]
-  const fits = pages.every(p => p.scrollHeight <= p.clientHeight && p.scrollWidth <= p.clientWidth &&
-    p.offsetWidth === 720 && p.offsetHeight === 960)
-  if (fits && [...document.images].every(i => i.complete && i.naturalWidth)) {
-    document.body.dataset.checked = pages.length
-  }
-})`
 
 export async function buildBook(config, { archive, source } = load(config)) {
   checkProse(archive, config.voice)
@@ -56,20 +15,25 @@ export async function buildBook(config, { archive, source } = load(config)) {
   for (const person of people) {
     const story = config.voice === 'personal' ? person.personal ?? person.bio : person.bio
     const parents = person.parents.map(id => byId.get(id)).filter(Boolean)
-    pages.push(`<h2>${escape(person.name)}</h2><small>${person.born ?? '?'} to ${person.died ?? '?'}</small>
-      <p>${escape(en(story))}</p>${parents.length ? `<p>Parents: ${escape(parents.join(' and '))}</p>` : ''}
-      <small>${escape(person.source ?? '')}</small>`)
+    pages.push(render('book/person.html', {
+      Name: escape(person.name), Born: person.born ?? '?', Died: person.died ?? '?',
+      Story: escape(en(story)), Parents: parents.length ? `Parents: ${escape(parents.join(' and '))}` : '',
+      Source: escape(person.source ?? '')
+    }))
   }
   for (const plate of archive.plates) {
-    pages.push(`<figure><img src="${plate.src}" alt=""><figcaption>${escape(en(plate.caption))}</figcaption></figure>
-      ${plate.boxes.map(box => `<p>${escape(en(box.text))}</p>`).join('')}`)
+    pages.push(render('book/plate.html', {
+      Image: plate.src, Caption: escape(en(plate.caption)),
+      Notes: plate.boxes.map(box => `<p>${escape(en(box.text))}</p>`).join('')
+    }))
   }
-  const html = `<!doctype html><html lang="en" data-theme="${config.theme}">
-    <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>${title}</title><style>${css()}${style}</style><body>
-    ${pages.map((page, i) => `<article class="sheet"><header class="folio">${i ? title : 'Family history'}</header>
-      ${page}<footer><small>${config.voice === 'personal' ? 'Personal edition' : 'Chronicle'} · ${i + 1}</small></footer></article>`).join('\n')}
-    <script>${measure}</script></body></html>`
+  const html = render('book/book.html', {
+    Theme: config.theme, Title: title, CSS: css() + read('book/print.css'), Measure: read('book/measure.js'),
+    Pages: pages.map((page, i) => render('book/sheet.html', {
+      Header: i ? title : 'Family history', Content: page, Number: i + 1,
+      Edition: config.voice === 'personal' ? 'Personal edition' : 'Chronicle'
+    })).join('')
+  })
   assertCleanZeroLeak(html, source)
   auditHTML(html)
   const path = join(config.out, 'book.html')

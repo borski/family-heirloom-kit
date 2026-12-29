@@ -5,28 +5,25 @@ import { buildBook } from '../book/build.mjs'
 import { exportGedcom } from '../gates/gedcom.mjs'
 import { checkProse } from '../gates/prose-hygiene.mjs'
 import { assertCleanZeroLeak } from '../gates/redact.mjs'
-import { css, en, escape, load, options, read } from '../lib/archive.mjs'
+import { css, en, escape, load, options, read, render } from '../lib/archive.mjs'
 
 export async function build(config) {
   const { archive, source } = load(config)
   const gedcom = exportGedcom(source)
   checkProse(archive, 'chronicle')
+  const viewer = people => render('site/index.html', {
+    Theme: config.theme, Title: escape(en(archive.title)), CSS: css() + read('site/viewer.css'),
+    Archive: JSON.stringify({ ...archive, people: people.map(({ personal, ...p }) => p) }).replaceAll('<', '\\u003c')
+  })
+  const full = viewer(archive.people)
+  assertCleanZeroLeak(full, source)
   const publicIds = new Set(archive.people.filter(p => !p.living).map(p => p.id))
   archive.people = archive.people.filter(p => publicIds.has(p.id))
     .map(p => ({ ...p, parents: p.parents.filter(id => publicIds.has(id)) }))
-  const data = JSON.stringify({ ...archive, people: archive.people.map(({ personal, ...p }) => p) })
-    .replaceAll('<', '\\u003c')
-  const html = `<!doctype html>
-<html lang="en" data-theme="${config.theme}">
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="referrer" content="no-referrer"><title>${escape(en(archive.title))}</title>
-<style>${css()}${read('site/viewer.css')}</style>
-<body><div id="page"><a href="book.html">Read the book without JavaScript</a></div>
-<script type="application/json" id="archive">${data}</script>
-<script src="viewer.js"></script></body></html>`
+  const html = viewer(archive.people)
   assertCleanZeroLeak(html, source)
   const out = resolve(config.out)
-  const outputs = ['index.html', 'viewer.js', '_worker.js', 'family.ged', 'book.html', 'book.pdf', 'atlas.html']
+  const outputs = ['index.html', 'full.html', 'viewer.js', '_worker.js', 'family.ged', 'book.html', 'book.pdf', 'atlas.html']
   if (existsSync(out) && (lstatSync(out).isSymbolicLink() || readdirSync(out, { withFileTypes: true })
     .some(entry => !entry.isFile() || !outputs.includes(entry.name)))) {
     throw new Error('Choose a dedicated, empty output directory')
@@ -38,6 +35,7 @@ export async function build(config) {
     await buildBook(staged, { archive, source })
     await buildAtlas(staged, { archive, source })
     await Bun.write(join(stage, 'index.html'), html)
+    await Bun.write(join(stage, 'full.html'), full)
     await Bun.write(join(stage, 'family.ged'), gedcom)
     await Bun.write(join(stage, 'viewer.js'), read('site/viewer.js'))
     await Bun.write(join(stage, '_worker.js'), read('site/worker/_worker.js'))

@@ -1,0 +1,9 @@
+<svg viewBox="0 0 720 380" role="img" aria-label="Numbered itinerary in geographic order, north up">
+  <defs><pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+    <path d="M40 0H0V40" fill="none" stroke="currentColor" opacity=".3"/></pattern></defs>
+  <rect width="720" height="380" fill="url(#grid)"/>
+  <path d="M696 52V15L688 29M696 15L704 29" stroke="currentColor" fill="none"/>
+  <text x="696" y="73" text-anchor="middle" fill="currentColor">N</text>
+  <polyline points="{{.Points}}" fill="none" stroke="var(--accent)" stroke-width="3" stroke-dasharray="6 5"/>
+  {{.Markers}}
+</svg>

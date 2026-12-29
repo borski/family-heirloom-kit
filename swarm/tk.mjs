@@ -11,7 +11,7 @@ export function board(dir, [command, first, agent, ...text]) {
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   const db = new Database(join(dir, 'board.sqlite'), { create: true, strict: true })
   try {
-    db.run('PRAGMA busy_timeout = 3000')
+    db.run('PRAGMA busy_timeout = 15000')
     db.run(`CREATE TABLE IF NOT EXISTS tasks (
       id INTEGER PRIMARY KEY, title TEXT NOT NULL, state TEXT DEFAULT 'open', owner TEXT)`)
     db.run(`CREATE TABLE IF NOT EXISTS messages (
@@ -24,7 +24,7 @@ export function board(dir, [command, first, agent, ...text]) {
       // The condition and write are one transaction, including resetting both fields on release.
       const row = command === 'claim'
         ? db.query("UPDATE tasks SET state = 'claimed', owner = ? WHERE id = ? AND state = 'open' RETURNING *").get(agent, first)
-        : db.query("UPDATE tasks SET state = ?, owner = ? WHERE id = ? AND state = 'claimed' AND owner = ? RETURNING *")
+        : db.query("UPDATE tasks SET state = ?, owner = ? WHERE id = ? AND state IN ('claimed', 'in_progress') AND owner = ? RETURNING *")
           .get(command === 'release' ? 'open' : 'done', command === 'release' ? null : agent, first, agent)
       if (!row) throw new Error('Task missing, unavailable or owned by someone else')
       return row

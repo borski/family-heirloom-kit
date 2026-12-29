@@ -1,0 +1,275 @@
+package archive
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
+const header = "0 HEAD\r\n1 SOUR HEIRLOOM\r\n1 SUBM @S1@\r\n1 GEDC\r\n2 VERS 5.5.1\r\n2 FORM LINEAGE-LINKED\r\n1 CHAR UTF-8\r\n0 @S1@ SUBM\r\n1 NAME Family Archive\r\n"
+
+var unsafeName = regexp.MustCompile(`[\x00-\x1f@/]`)
+
+type family struct {
+	ref   string
+	lines []string
+}
+
+func (a Archive) GEDCOM() ([]byte, error) {
+	if err := a.Verify(); err != nil {
+		return nil, err
+	}
+	byID := map[string]Person{}
+	ref := map[string]string{}
+	links := map[string][]string{}
+	hasDeceased := false
+	for i, p := range a.People {
+		byID[p.ID] = p
+		ref[p.ID] = fmt.Sprintf("@I%d@", i+1)
+		hasDeceased = hasDeceased || !p.Living
+	}
+	if !hasDeceased {
+		return nil, errors.New("no deceased people to export")
+	}
+	var families []*family
+	byParents := map[string]*family{}
+	for _, p := range a.People {
+		if len(p.Parents) == 0 {
+			continue
+		}
+		ids := slices.Clone(p.Parents)
+		slices.Sort(ids)
+		key := strings.Join(ids, ",")
+		f := byParents[key]
+		if f == nil {
+			f = &family{ref: fmt.Sprintf("@F%d@", len(families)+1)}
+			byParents[key] = f
+			families = append(families, f)
+			roles := map[string]bool{}
+			for _, id := range p.Parents {
+				sex := byID[id].Sex
+				role := "HUSB"
+				if sex == "F" || sex == "U" && (roles["HUSB"] || slices.ContainsFunc(ids, func(k string) bool { return byID[k].Sex == "M" })) {
+					role = "WIFE"
+				}
+				if roles[role] {
+					return nil, errors.New("parent roles not representable in this 5.5.1 subset")
+				}
+				roles[role] = true
+				f.lines = append(f.lines, "1 "+role+" "+ref[id])
+				links[id] = append(links[id], "1 FAMS "+f.ref)
+			}
+		}
+		f.lines = append(f.lines, "1 CHIL "+ref[p.ID])
+		links[p.ID] = append(links[p.ID], "1 FAMC "+f.ref)
+	}
+	var out bytes.Buffer
+	out.WriteString(header)
+	for _, p := range a.People {
+		if unsafeName.MatchString(p.Name) || utf8.RuneCountInString(p.Name) > 120 {
+			return nil, errors.New("unsafe GEDCOM name")
+		}
+		fmt.Fprintf(&out, "0 %s INDI\r\n1 NAME %s\r\n1 SEX %s\r\n", ref[p.ID], p.Name, p.Sex)
+		if !p.Living {
+			if p.Born != 0 {
+				fmt.Fprintf(&out, "1 BIRT\r\n2 DATE %04d\r\n", p.Born)
+			}
+			if p.Died != 0 {
+				fmt.Fprintf(&out, "1 DEAT\r\n2 DATE %04d\r\n", p.Died)
+			} else {
+				out.WriteString("1 DEAT Y\r\n")
+			}
+		}
+		for _, link := range links[p.ID] {
+			out.WriteString(link + "\r\n")
+		}
+	}
+	for _, f := range families {
+		fmt.Fprintf(&out, "0 %s FAM\r\n%s\r\n", f.ref, strings.Join(f.lines, "\r\n"))
+	}
+	out.WriteString("0 TRLR\r\n")
+	if err := connected(out.String()); err != nil {
+		return nil, err
+	}
+	if err := a.Check(out.String()); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
+// Validate the actual rows rather than assuming the source graph was exported.
+func connected(data string) error {
+	graph := map[string]map[string]bool{}
+	var id string
+	for line := range strings.SplitSeq(data, "\r\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 3 {
+			continue
+		}
+		if fields[0] == "0" && (fields[2] == "FAM" || fields[2] == "INDI") {
+			id = fields[1]
+			graph[id] = map[string]bool{}
+		}
+		switch fields[1] {
+		case "FAMS", "FAMC", "CHIL", "HUSB", "WIFE":
+			graph[id][fields[2]] = true
+		}
+	}
+	seen := map[string]bool{id: true}
+	queue := []string{id}
+	for len(queue) > 0 {
+		node := queue[0]
+		queue = queue[1:]
+		for target := range graph[node] {
+			if !graph[target][node] {
+				return errors.New("nonreciprocal family reference")
+			}
+			if !seen[target] {
+				seen[target] = true
+				queue = append(queue, target)
+			}
+		}
+	}
+	if len(graph) < 2 || len(seen) != len(graph) {
+		return errors.New("disconnected individual")
+	}
+	return nil
+}
+
+func (a Archive) ValidateGEDCOM(data []byte) error {
+	expected, err := a.GEDCOM()
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(expected, data) {
+		return errors.New("GEDCOM differs from the approved export")
+	}
+	return nil
+}
+
+var gedLine = regexp.MustCompile(`^(\d+) (?:(@[^@ ]+@) )?(\w+)(?: (.*))?$`)
+var exactDate = regexp.MustCompile(`^(?:\d{1,2} [A-Z]{3} )?(\d{4})$`)
+
+// ImportGEDCOM accepts only explicit evidence of death. An approximate date
+// alone never makes a name public. Imported names and years remain private.
+func ImportGEDCOM(data []byte) ([]byte, error) {
+	if !utf8.Valid(data) {
+		return nil, errors.New("expected UTF-8")
+	}
+	type record struct {
+		kind              string
+		person            object
+		parents, children []string
+	}
+	var current *record
+	var records []*record
+	refs := map[string]*record{}
+	var event, version string
+	ended := false
+	var people []object
+	text := strings.TrimPrefix(strings.TrimRight(string(data), "\r\n"), "\ufeff")
+	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
+	for line := range strings.SplitSeq(text, "\n") {
+		m := gedLine.FindStringSubmatch(line)
+		if ended || m == nil {
+			return nil, errors.New("invalid GEDCOM line")
+		}
+		level, key, tag, value := m[1], m[2], m[3], m[4]
+		if level == "0" {
+			current, event = &record{kind: tag}, ""
+			ended = tag == "TRLR"
+			if tag == "INDI" || tag == "FAM" {
+				if key == "" || refs[key] != nil {
+					return nil, errors.New("missing or duplicate record key")
+				}
+				refs[key] = current
+				records = append(records, current)
+				if tag == "INDI" {
+					current.person = object{"id": fmt.Sprintf("i%d", len(people)+1), "sex": "U", "living": true, "parents": []string{}}
+					people = append(people, current.person)
+				}
+			}
+			continue
+		}
+		if current == nil {
+			return nil, errors.New("missing GEDCOM record")
+		}
+		if level == "1" {
+			event = tag
+		}
+		switch current.kind {
+		case "HEAD":
+			if event == "GEDC" && level == "2" && tag == "VERS" {
+				version = value
+			}
+		case "INDI":
+			p := current.person
+			if level == "1" {
+				switch tag {
+				case "NAME":
+					if p["name"] == nil {
+						p["name"] = strings.TrimSpace(strings.ReplaceAll(value, "/", ""))
+					}
+				case "SEX":
+					if value == "F" || value == "M" {
+						p["sex"] = value
+					}
+				case "DEAT":
+					if value == "Y" {
+						p["living"] = false
+					}
+				}
+			} else if level == "2" && tag == "DATE" {
+				if match := exactDate.FindStringSubmatch(value); match != nil {
+					n, _ := strconv.Atoi(match[1])
+					if event == "BIRT" {
+						p["born"] = n
+					}
+					if event == "DEAT" {
+						p["died"], p["living"] = n, false
+					}
+				}
+			}
+		case "FAM":
+			if level == "1" {
+				switch tag {
+				case "HUSB", "WIFE":
+					current.parents = append(current.parents, value)
+				case "CHIL":
+					current.children = append(current.children, value)
+				}
+			}
+		}
+	}
+	if version != "5.5.1" || !ended {
+		return nil, errors.New("expected complete GEDCOM 5.5.1")
+	}
+	linked := map[string]bool{}
+	for _, r := range records {
+		if r.kind == "INDI" {
+			if r.person["name"] == nil || r.person["name"] == "" {
+				r.person["name"] = "Unknown"
+			}
+			continue
+		}
+		parents := []string{}
+		for _, key := range r.parents {
+			if refs[key] == nil || refs[key].person == nil {
+				return nil, errors.New("missing family member")
+			}
+			parents = append(parents, refs[key].person["id"].(string))
+		}
+		for _, key := range r.children {
+			if refs[key] == nil || refs[key].person == nil || linked[key] {
+				return nil, errors.New("missing child or multiple parent families")
+			}
+			refs[key].person["parents"], linked[key] = parents, true
+		}
+	}
+	return draft(people)
+}

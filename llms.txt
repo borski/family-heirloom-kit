@@ -1,56 +1,40 @@
 # family-heirloom-kit
 
-> Open-source multi-agent verification and heirloom publishing toolkit for family history. Turns any family interview, GEDCOM file, or agent research vault into a verified, privacy-safe interactive web chronicle, print-ready US Letter coffee-table PDF book, deceased-only GEDCOM 5.5.1, and offline heritage road-trip atlas. Works with OpenCode, Antigravity, Codex, and Claude Code.
+> Build an offline family chronicle, a US Letter book, a GEDCOM 5.5.1 export and a road trip atlas. OpenCode, Antigravity, Codex and Claude Code can share one project.
 
-## Quickstart for AI Agents
+## Start here
 
-1. Read `AGENTS.md` before touching any records or files.
-2. Check what the user already has:
-   - Starting from scratch: walk through `swarm/intake-interview.md` (15 minutes, always ask the privacy and editorial veto question at the end).
-   - Existing GEDCOM: run `bun importers/from-gedcom.mjs <file.ged>`.
-   - Existing Markdown research vault (`autoresearch-genealogy`, `ex-ussr-kinship-research`, `sliday/genealogy-research`): run `bun importers/from-vault.mjs <vault-dir>`.
-3. For parallel multi-agent research, coordinate workers through the shared SQLite task and message board (`bun run tk`) using `#breakthroughs`, `#dead-ends`, and `#needs-blind-read`.
-4. Never fabricate a citation, never trust OCR or index rows alone, and never automate sites whose Terms of Service forbid scraping (such as Ancestry, FamilySearch, MyHeritage, or GEDmatch). Automate only open public-domain government archives and client-owned uploads.
-5. Before publishing or printing, run every hard gate (`gates/redact.mjs`, `gates/exif-strip.mjs`, `gates/prose-hygiene.mjs`, `gates/gedcom.mjs`, and `book/audit.mjs`).
+1. Read [AGENTS.md](AGENTS.md) before handling records. Follow the family's consent limits and editorial veto.
+2. In a checkout with Go 1.26, run `CGO_ENABLED=0 go build -trimpath ./cmd/heirloom` or `make build`. Put the binary on `PATH`. No Bun runtime is needed for this workflow.
+3. Run `heirloom init DIR` outside the checkout. Enter that directory. The first `archive.json` and two illustrations are fictional.
+4. Use [the interview](swarm/intake-interview.md), `heirloom import gedcom FILE` or `heirloom import vault DIR`. The vault reader accepts the person front matter in [README.md](README.md) for `autoresearch-genealogy`, `ex-ussr-kinship-research` and `sliday/genealogy-research`. Review [archive.schema.json](archive.schema.json) before editing.
+5. Check the [signup guide](docs/SIGNUP-GUIDE.md) for public archives and optional accounts. Only automate open public-domain government archives where permitted. Never scrape restricted sources or treat OCR as proof. [mcp.example.json](mcp.example.json) lists optional disabled connectors. Never send private inputs to remote services.
 
-## Core Files
+The user can run `heirloom auth login SITE` or `heirloom auth import FILE` themselves. `heirloom auth status` lists domains and expiry counts only. Never read, print, commit or share `.cache/sessions.json`. Saved cookies aren't permission to automate a site.
 
-- [AGENTS.md](AGENTS.md): Universal agent contract, evidence standards, privacy rules, and open-archive TOS charter.
-- [README.md](README.md): Human overview, quickstart, themes, and architecture.
-- [archive.schema.json](archive.schema.json): Canonical JSON schema for people, relationships, sources, plates, scan hotspots, places, and chapters.
-- [mcp.example.json](mcp.example.json): Sanitized OpenCode v2 configuration for 6 keyless public archive MCP servers (`riksarkivet`, `nara-catalog`, `norway-archives`, `us-places`, `libofcongress`, `genealogy`).
+## Coordinate research
 
-## Swarm & Verification
+Use `heirloom tk add TITLE`, `list`, `claim ID AGENT`, `release ID AGENT` and `done ID AGENT`. Release clears the owner and reopens the task. Each worker needs a distinct label. Use `heirloom tk post CHANNEL AGENT MESSAGE` and `heirloom tk read CHANNEL`. Quote `#breakthroughs`, `#dead-ends` and `#needs-blind-read`. Share only neutral crop IDs for [blind reads](swarm/blind-read.md).
 
-- [swarm/tk.mjs](swarm/tk.mjs): Shared task and channel board (`#breakthroughs`, `#dead-ends`, `#needs-blind-read`) for parallel agent workers.
-- [swarm/blind-read.md](swarm/blind-read.md): Cross-model blind paleography protocol. Pass cropped handwriting cold to a second model family without sharing the first model's hypothesis.
-- [swarm/verify-wave.mjs](swarm/verify-wave.mjs): SHA-256 manifest, cross-wave dedupe, and relative evidence link checker.
-- [swarm/intake-interview.md](swarm/intake-interview.md): Structured 15-minute family intake interview script.
+Save one copy of each record in a wave under `case/`. Review changes before `heirloom verify --write` replaces the SHA-256 manifest. Missing links, duplicates and drift fail verification.
 
-## Hard Safety & Quality Gates
+## Build and check
 
-- [gates/redact.mjs](gates/redact.mjs): Recursive living-PII redactor and hard-failing zero-leak assertion.
-- [gates/exif-strip.mjs](gates/exif-strip.mjs): Pure-Bun JPEG/PNG EXIF and GPS metadata stripper and gate.
-- [gates/prose-hygiene.mjs](gates/prose-hygiene.mjs): Anti-AI-slop prose linter plus selectable `personal` and `chronicle` (zero narrator first-person) voice checks.
-- [gates/gedcom.mjs](gates/gedcom.mjs): Deceased-only GEDCOM 5.5.1 exporter and structural validator.
-
-## Themes & Publishers
-
-- `themes/vilna-press/tokens.css`: Midnight indigo, candle parchment, antique brass double-hairline rules, and crimson wax-seal accents.
-- `themes/nordic-clay/tokens.css`: Red clay, cedar, Nordic linen, and slate ink.
-- `themes/classic-folio/tokens.css`: Clean neutral archival gallery default.
-- [site/build.mjs](site/build.mjs): Zero-dependency static web chronicle builder (fan chart, vertical relationship ladder, hover-box scan reader, lifespan horizon, path finder, bilingual support).
-- [site/worker/_worker.js](site/worker/_worker.js): Fail-closed Cloudflare Pages passcode gate and quarantined KV photo/story intake uploader.
-- [book/build.mjs](book/build.mjs): Print-ready US Letter coffee-table PDF generator (`--theme`, `--voice`) with [book/audit.mjs](book/audit.mjs) layout, font, DPI, and metadata checks.
-- [atlas/build.mjs](atlas/build.mjs): Offline-safe Heritage Road-Trip HTML atlas builder using Esri World_Street_Map and built-in vector print mode.
-
-## Commands
-
-```bash
-bun run build          # Build demo web chronicle (full + clean redacted outputs)
-bun run verify         # Run all offline gate, importer, swarm, and schema tests
-bun run verify:browser # Run real Chromium UI, responsive, and 15-page PDF print checks
-bun run book           # Generate print-ready US Letter PDF book
-bun run atlas          # Generate interactive heritage road-trip HTML atlas
-bun run tk             # Manage swarm tasks and #breakthroughs / #dead-ends channels
+```sh
+heirloom build --theme=vilna-press --voice=chronicle
+heirloom verify
+heirloom atlas --theme=vilna-press
+heirloom book --theme=vilna-press
 ```
+
+`verify [DIR]` runs redaction, photo metadata, narration, GEDCOM and evidence checks in parallel. Use `--strip` only on approved copies. It changes them in place. For first person stories, use `--voice=personal` for build, verify and book. The web chronicle stays in third person. Set `CHROME_BIN` if the PDF command can't find local Chrome or Chromium.
+
+Inspect `dist/index.html`, `full.html`, `family.ged`, `book.pdf` and `atlas.html`. The fuller edition and GEDCOM contain anonymous links. `index.html` excludes those links. Keep `_worker.js` with any Pages bundle. Don't upload, deploy or distribute without specific approval.
+
+## Customize without recompiling Go
+
+Choose `classic-folio`, `vilna-press` or `nordic-clay`. Run `heirloom eject themes/vilna-press`, `heirloom eject site`, `heirloom eject book` or `heirloom eject atlas`. Edit the resulting HTML, CSS or JS. `heirloom eject templates` puts all three layouts under `templates/`. Each file there takes precedence over the matching project path and the embedded default. Keep the `{{.Field}}` slots for compatibility with Bun.
+
+## Checkout alternatives
+
+Bun uses the same templates, Worker, demo and board. Run `bun run build`, `bun run verify`, `bun run verify:browser`, `bun run book --pdf`, `bun run atlas` or `bun run tk list`. The standalone import scripts in `importers/` write private JSON to standard output. Run `go test -race ./...` for the Go implementation.

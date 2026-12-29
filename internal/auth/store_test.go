@@ -1,0 +1,96 @@
+package auth
+
+import (
+	"bytes"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/chromedp/cdproto/network"
+)
+
+func TestImportAndStatus(t *testing.T) {
+	t.Chdir(t.TempDir())
+	var out bytes.Buffer
+	if err := Status(&out); err != nil || out.String() != "No saved sessions.\n" {
+		t.Fatal("bad empty status")
+	}
+	const editor = `[
+		{"domain":".one.example","name":"first","value":"fixture-A","path":"/","expirationDate":4102444800,"sameSite":"no_restriction","secure":true,"httpOnly":true},
+		{"domain":"two.example","name":"second","value":"fixture-B","hostOnly":true,"session":true,"sameSite":"unspecified"}
+	]`
+	const netscape = "# Netscape HTTP Cookie File\n#HttpOnly_.one.example\tTRUE\t/\tTRUE\t1\tfirst\tfixture-C\n" +
+		"three.example\tFALSE\t/records\tFALSE\t0\tthird\tfixture-D\n" +
+		"one.example\tTRUE\t/other\tTRUE\t4102444800\tfirst\tfixture-E\n"
+	for name, data := range []string{editor, netscape} {
+		path := []string{"editor.json", "cookies.txt"}[name]
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := Import(path); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(store)
+		if err != nil || info.Mode().Perm() != 0600 {
+			t.Fatal("session cache must be owner-only")
+		}
+		if name == 0 {
+			s, err := load()
+			if err != nil || len(s.Cookies) != 2 || s.Cookies[0].SameSite != "None" || s.Cookies[0].Expires != 4102444800 || s.Cookies[1].Expires != -1 {
+				t.Fatal("bad Cookie-Editor conversion")
+			}
+		}
+	}
+	s, err := load()
+	if err != nil || s.Origins == nil || len(s.Cookies) != 4 || !s.Cookies[0].HTTPOnly || s.Cookies[0].Value != "fixture-C" || s.Cookies[1].Value != "fixture-B" {
+		t.Fatal("failed to merge cookies by domain, name and path")
+	}
+	out.Reset()
+	if err := Status(&out); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "fixture-") || strings.Contains(out.String(), "first") ||
+		out.String() != "one.example: 2 cookies (1 unexpired, 0 session, 1 expired)\n"+
+			"three.example: 1 cookie (0 unexpired, 1 session, 0 expired)\n"+
+			"two.example: 1 cookie (0 unexpired, 1 session, 0 expired)\n" {
+		t.Fatal("status must contain only domain names and expiry counts")
+	}
+	if err := os.WriteFile("broken", []byte("bad fixture-A data"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Import("broken"); err == nil || strings.Contains(err.Error(), "fixture-") {
+		t.Fatal("invalid data leaked or accepted")
+	}
+	after, err := load()
+	if err != nil || len(after.Cookies) != 4 {
+		t.Fatal("bad input damaged saved sessions")
+	}
+}
+
+func TestIsolatedScope(t *testing.T) {
+	for _, site := range []string{"jewishgen", "jri-poland", "https://www.example.org/records"} {
+		if _, err := siteURL(site); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, site := range []string{"file:///private", "http://example.org", "https://name@example.org", "https://example.org/?private", "https://www.familysearch.org", "https://gedmatch.com"} {
+		if _, err := siteURL(site); err == nil {
+			t.Fatal("allowed an unsafe site")
+		}
+	}
+	input := []*network.Cookie{
+		{Domain: ".example.org"}, {Domain: "www.example.org"}, {Domain: "other.example.org"},
+		{Domain: ".example.org.invalid"}, {Domain: ".ample.org"}, {Domain: "example.org"},
+		{Domain: ".example.org", PartitionKeyOpaque: true},
+	}
+	if got := forSite("www.example.org", input); len(got) != 2 {
+		t.Fatal("included an unrelated site")
+	}
+	t.Chdir(t.TempDir())
+	if err := os.Symlink(t.TempDir(), ".cache"); err != nil {
+		t.Fatal(err)
+	}
+	if err := save([]cookie{{Name: "test", Domain: "one.example"}}); err == nil {
+		t.Fatal("followed a cache link")
+	}
+}
