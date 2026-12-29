@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	kit "family-heirloom-kit"
+	kit "github.com/borski/family-heirloom-kit"
 )
 
 // Only the local keywords in archive.schema.json. No external resolution.

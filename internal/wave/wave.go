@@ -17,7 +17,7 @@ import (
 	"slices"
 	"strings"
 
-	"family-heirloom-kit/internal/safeio"
+	"github.com/borski/family-heirloom-kit/internal/safeio"
 )
 
 type row struct {

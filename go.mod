@@ -1,4 +1,4 @@
-module family-heirloom-kit
+module github.com/borski/family-heirloom-kit
 
 go 1.26.0
 

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	kit "family-heirloom-kit"
+	kit "github.com/borski/family-heirloom-kit"
 )
 
 func demo(t *testing.T) Archive {

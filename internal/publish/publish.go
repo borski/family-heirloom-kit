@@ -16,11 +16,11 @@ import (
 	"strings"
 	"sync"
 
-	"family-heirloom-kit/internal/archive"
-	"family-heirloom-kit/internal/assets"
-	"family-heirloom-kit/internal/imagegate"
-	"family-heirloom-kit/internal/safeio"
-	"family-heirloom-kit/internal/wave"
+	"github.com/borski/family-heirloom-kit/internal/archive"
+	"github.com/borski/family-heirloom-kit/internal/assets"
+	"github.com/borski/family-heirloom-kit/internal/imagegate"
+	"github.com/borski/family-heirloom-kit/internal/safeio"
+	"github.com/borski/family-heirloom-kit/internal/wave"
 )
 
 type Options struct {

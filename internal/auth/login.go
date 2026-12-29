@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"family-heirloom-kit/internal/browser"
+	"github.com/borski/family-heirloom-kit/internal/browser"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
 )

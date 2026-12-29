@@ -7,8 +7,8 @@ import (
 	"math"
 	"strings"
 
-	"family-heirloom-kit/internal/archive"
-	"family-heirloom-kit/internal/assets"
+	"github.com/borski/family-heirloom-kit/internal/archive"
+	"github.com/borski/family-heirloom-kit/internal/assets"
 )
 
 var themes = []string{"classic-folio", "vilna-press", "nordic-clay"}

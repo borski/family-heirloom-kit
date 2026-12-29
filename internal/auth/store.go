@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"family-heirloom-kit/internal/safeio"
+	"github.com/borski/family-heirloom-kit/internal/safeio"
 )
 
 const store = ".cache/sessions.json"

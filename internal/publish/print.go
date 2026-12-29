@@ -17,7 +17,7 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
-	"family-heirloom-kit/internal/browser"
+	"github.com/borski/family-heirloom-kit/internal/browser"
 )
 
 var sheet = regexp.MustCompile(`(?s)<article class="sheet">(.*?)</article>`)

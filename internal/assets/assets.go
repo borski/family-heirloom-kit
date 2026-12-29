@@ -9,7 +9,7 @@ import (
 	"path"
 	"strings"
 
-	kit "family-heirloom-kit"
+	kit "github.com/borski/family-heirloom-kit"
 )
 
 type Loader struct{ *os.Root }

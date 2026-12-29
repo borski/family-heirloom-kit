@@ -12,13 +12,13 @@ import (
 	"os"
 	"strings"
 
-	kit "family-heirloom-kit"
-	"family-heirloom-kit/internal/archive"
-	"family-heirloom-kit/internal/assets"
-	"family-heirloom-kit/internal/auth"
-	"family-heirloom-kit/internal/board"
-	"family-heirloom-kit/internal/publish"
-	"family-heirloom-kit/internal/safeio"
+	kit "github.com/borski/family-heirloom-kit"
+	"github.com/borski/family-heirloom-kit/internal/archive"
+	"github.com/borski/family-heirloom-kit/internal/assets"
+	"github.com/borski/family-heirloom-kit/internal/auth"
+	"github.com/borski/family-heirloom-kit/internal/board"
+	"github.com/borski/family-heirloom-kit/internal/publish"
+	"github.com/borski/family-heirloom-kit/internal/safeio"
 )
 
 const usage = `Usage: heirloom COMMAND

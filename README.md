@@ -10,8 +10,17 @@ board. Building an edition doesn't need an account, model or web server.
 
 ## Install one binary
 
-With Go 1.26, run this in the checkout. The first build downloads the Go
-modules. `-trimpath` keeps local source paths out of the executable.
+With Go 1.26 (or `mise`), install directly from GitHub in one command:
+
+```sh
+# Go directly
+CGO_ENABLED=0 go install -trimpath github.com/borski/family-heirloom-kit/cmd/heirloom@latest
+
+# Or with mise
+mise use -g go:github.com/borski/family-heirloom-kit/cmd/heirloom
+```
+
+Or build from a local checkout (`make build` runs the same command):
 
 ```sh
 CGO_ENABLED=0 go build -trimpath ./cmd/heirloom
@@ -20,7 +29,7 @@ cp heirloom "$HOME/.local/bin/"
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-`make build` runs the same build. Copy just `heirloom` to another machine
+Copy just `heirloom` to another machine
 with the same operating system and architecture. It includes SQLite, the
 templates, the agent guides and the example family. PDF printing and optional
 interactive sign-in need a local copy of Chrome or Chromium.
