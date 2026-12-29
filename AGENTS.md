@@ -9,6 +9,8 @@ Keep the research in `autoresearch-genealogy`, `ex-ussr-kinship-research`,
 - In the checkout, run `CGO_ENABLED=0 go build -trimpath ./cmd/heirloom` and put the binary on `PATH`. `heirloom init DIR` creates a private project with fictional records. Work inside that directory.
 - Import with `heirloom import gedcom FILE` or `heirloom import vault DIR`. Review `archive.json` and the scope of each approval before building.
 - Read the [signup guide](docs/SIGNUP-GUIDE.md). Leave `auth login` and cookie imports to the user. Never inspect `.cache/sessions.json`. Use `heirloom auth status` for counts only.
+- Use the [archive playbook](docs/ARCHIVE-PLAYBOOK.md) to choose a collection. Run a control query after zero hits. Open the page and read the ink before citing it.
+- Follow [model routing](docs/MODEL-ROUTING.md) for research waves. Use high reasoning for archival work and a different model family for a blind read. Only the lead updates the shared manifest.
 - Use `heirloom eject themes/vilna-press`, `heirloom eject site`, `heirloom eject book` or `heirloom eject atlas` for editable files. Check `templates/` first. Its overrides take priority over project paths, then embedded defaults.
 - Bun in the checkout reads the same HTML, CSS and JS. Keep shared templates to `{{.Field}}` slots and escape user text. Don't copy raw research into a template or embed private files.
 

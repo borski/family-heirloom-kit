@@ -74,7 +74,10 @@ func Init(dir string) error {
 	defer l.Close()
 	files := map[string][]byte{".gitignore": []byte("# Everything in this family project is private by default.\n*\n")}
 	for _, name := range []string{
-		"AGENTS.md", "README.md", "llms.txt", "mcp.example.json", "archive.schema.json", "docs/SIGNUP-GUIDE.md",
+		"AGENTS.md", "README.md", "llms.txt", "mcp.example.json", "archive.schema.json",
+		"docs/SIGNUP-GUIDE.md", "docs/MODEL-ROUTING.md", "docs/ARCHIVE-PLAYBOOK.md",
+		"docs/screenshots/web-vilna-press.png", "docs/screenshots/web-nordic-clay.png",
+		"docs/screenshots/book-spreads.png", "docs/screenshots/heritage-atlas.png",
 		"swarm/intake-interview.md", "swarm/blind-read.md",
 		"examples/demo-family/archive.json", "examples/demo-family/inlet.png", "examples/demo-family/shed.png",
 	} {

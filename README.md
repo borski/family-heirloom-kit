@@ -8,6 +8,26 @@ offline, a book they can print and a map they can take on the road.
 OpenCode, Antigravity, Codex and Claude Code can share the same files and task
 board. Building an edition doesn't need an account, model or web server.
 
+[Install the kit](#install-one-binary) · [Try the demo](#try-it-outside-the-checkout) · [Find records](docs/ARCHIVE-PLAYBOOK.md) · [Assign research](docs/MODEL-ROUTING.md)
+
+## Meet the fictional demo family
+
+![Vilna Press chronicle with Eva's fan chart and the path to Hugo](docs/screenshots/web-vilna-press.png)
+
+*Pick an ancestor in Vilna Press. The ladder shows how Eva and Hugo share a father.*
+
+![Nordic Clay scan reader with the sail highlighted above three overlapping lifespans](docs/screenshots/web-nordic-clay.png)
+
+*Point to the sail to find the red pennant. The bars below show who lived at the same time.*
+
+![Four US Letter pages showing the cover, ferry, Eva's story and boathouse](docs/screenshots/book-spreads.png)
+
+*The same family in print. Vilna Press on the left, Nordic Clay on the right.*
+
+![Offline atlas with a numbered route and notes for all three stops](docs/screenshots/heritage-atlas.png)
+
+*Start at the ferry landing, walk the orchard wall and finish at the boathouse.*
+
 ## Install one binary
 
 With Go 1.26 (or `mise`), install directly from GitHub in one command:
@@ -60,8 +80,9 @@ Rebuilding the site removes an old PDF. Print last.
 
 ## Find records and manage sign-ins
 
-The [signup guide](docs/SIGNUP-GUIDE.md) lists public archives, free
-accounts and when to skip registration. The kit never signs in to research
+Use the [archive playbook](docs/ARCHIVE-PLAYBOOK.md) to find the right
+collection and check a search that came up empty. The [signup guide](docs/SIGNUP-GUIDE.md)
+lists free accounts and when to skip registration. The kit never signs in to research
 sites during a build. For permitted personal use, choose an interactive
 login or import your own Cookie-Editor JSON or Netscape export:
 
@@ -218,8 +239,10 @@ tile set for print or offline use.
 
 ## Work together
 
-Start with the [interview](swarm/intake-interview.md). Give each agent a
-different label. Run the board on one machine in the same directory, or set
+Start with the [interview](swarm/intake-interview.md). Use the
+[model routing guide](docs/MODEL-ROUTING.md) to assign searches and get a
+second reading of difficult handwriting. Give each agent a different label.
+Run the board on one machine in the same directory, or set
 `SWARM_DIR` to a shared local directory. The SQLite board isn't a security boundary.
 
 ```sh

@@ -10,6 +10,8 @@ import "embed"
 //go:embed book/book.html book/sheet.html book/person.html book/plate.html book/print.css book/measure.js
 //go:embed atlas/atlas.html atlas/route.html atlas/point.html atlas/stop.html
 //go:embed AGENTS.md README.md llms.txt archive.schema.json mcp.example.json swarm/intake-interview.md swarm/blind-read.md
-//go:embed docs/SIGNUP-GUIDE.md
+//go:embed docs/SIGNUP-GUIDE.md docs/MODEL-ROUTING.md docs/ARCHIVE-PLAYBOOK.md
+//go:embed docs/screenshots/web-vilna-press.png docs/screenshots/web-nordic-clay.png
+//go:embed docs/screenshots/book-spreads.png docs/screenshots/heritage-atlas.png
 //go:embed examples/demo-family/archive.json examples/demo-family/inlet.png examples/demo-family/shed.png examples/demo-family/README.md
 var Defaults embed.FS

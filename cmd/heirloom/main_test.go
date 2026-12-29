@@ -36,7 +36,13 @@ func put(t *testing.T, name string, data []byte) {
 func TestEndToEnd(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "family project")
 	command(t, "init", dir)
-	for _, name := range []string{"archive.json", ".gitignore", "case", "AGENTS.md", "llms.txt", "mcp.example.json", "docs/SIGNUP-GUIDE.md", "swarm/intake-interview.md", "swarm/blind-read.md"} {
+	for _, name := range []string{
+		"archive.json", ".gitignore", "case", "AGENTS.md", "README.md", "llms.txt", "mcp.example.json",
+		"docs/SIGNUP-GUIDE.md", "docs/MODEL-ROUTING.md", "docs/ARCHIVE-PLAYBOOK.md",
+		"docs/screenshots/web-vilna-press.png", "docs/screenshots/web-nordic-clay.png",
+		"docs/screenshots/book-spreads.png", "docs/screenshots/heritage-atlas.png",
+		"swarm/intake-interview.md", "swarm/blind-read.md",
+	} {
 		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
 			t.Fatal(err)
 		}
