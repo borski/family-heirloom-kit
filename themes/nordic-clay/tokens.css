@@ -1,0 +1,11 @@
+[data-theme="nordic-clay"] { --paper: #f5efe6 }
+[data-theme="nordic-clay"] { --ink: #273740 }
+[data-theme="nordic-clay"] { --accent: #9b3923 }
+[data-theme="nordic-clay"] { --rule: 2px solid #945b43 }
+[data-theme="nordic-clay"] { --display: "Avenir Next", Candara, sans-serif }
+[data-theme="nordic-clay"] { --gap: clamp(3rem, 7vw, 6rem) }
+@media print {
+  [data-theme="nordic-clay"] { --paper: #fffaf6 }
+  [data-theme="nordic-clay"] { --gap: 24pt }
+  [data-theme="nordic-clay"] { --rule: 1pt solid #884e38 }
+}

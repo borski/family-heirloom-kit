@@ -1,0 +1,57 @@
+{
+  "title": { "en": "The Álvarez & Lindqvist family", "es": "La familia Álvarez y Lindqvist" },
+  "people": [
+    {
+      "id": "a", "name": "Eva Álvarez", "living": false, "sex": "F",
+      "born": 1932, "died": 2014, "parents": ["b", "c"],
+      "bio": { "en": "Eva kept the key to the boathouse in a blue sugar bowl. The bowl went with her every time she moved.", "es": "Eva guardaba la llave del cobertizo en un azucarero azul. Se lo llevaba en cada mudanza." },
+      "personal": "I found the boathouse key in Eva’s blue sugar bowl. It still fit the lock.",
+      "source": "Fictional notebook, leaf 4"
+    },
+    {
+      "id": "b", "name": "Tomás Álvarez", "living": false, "sex": "M",
+      "born": 1901, "died": 1972, "parents": ["d", "e"],
+      "bio": { "en": "Tomás cut a notch in the doorframe each winter to mark the high water.", "es": "Cada invierno Tomás marcaba la altura del agua en el marco de la puerta." },
+      "personal": "My grandfather cut a notch in the doorframe each winter to mark the high water."
+    },
+    {
+      "id": "c", "name": "Ingrid Lindqvist", "living": false, "sex": "F",
+      "born": 1906, "died": 1981, "parents": ["f", "g"],
+      "bio": { "en": "Ingrid drew the outline of each boat before she stitched its sail.", "es": "Ingrid dibujaba cada barco antes de coser su vela." },
+      "personal": "Ingrid taught me to sew on scraps of sailcloth."
+    },
+    { "id": "d", "name": "Rafael Álvarez", "living": false, "sex": "M", "born": 1870, "died": 1947, "parents": ["h", "i"], "bio": "Rafael carved the tiller from a fallen ash." },
+    { "id": "e", "name": "Pilar Serra", "living": false, "sex": "F", "born": 1879, "died": 1954, "bio": "Pilar sold pears by the ferry landing." },
+    { "id": "f", "name": "Nils Lindqvist", "living": false, "sex": "M", "born": 1873, "died": 1942, "parents": ["j", "k"], "bio": "Nils ran the ferry until the bridge opened." },
+    { "id": "g", "name": "Freja Ek", "living": false, "sex": "F", "born": 1878, "died": 1956, "bio": "Freja put up six jars of cherries each June." },
+    { "id": "h", "name": "Diego Álvarez", "living": false, "sex": "M", "born": 1838, "died": 1910, "bio": "Diego traded a cart for two beehives." },
+    { "id": "i", "name": "Rosa Font", "living": false, "sex": "F", "born": 1840, "died": 1919, "bio": "Rosa planted thyme along the garden wall." },
+    { "id": "j", "name": "Axel Lindqvist", "living": false, "sex": "M", "born": 1841, "died": 1920, "bio": "Axel built a shed for the nets." },
+    { "id": "k", "name": "Liv Berg", "living": false, "sex": "F", "born": 1845, "died": 1924, "bio": "Liv numbered the nets with bits of red thread." },
+    { "id": "l", "name": "Hugo Álvarez", "living": false, "sex": "M", "born": 1936, "died": 2016, "parents": ["b", "c"], "bio": "Hugo rowed across the inlet to school." },
+    { "id": "m", "name": "Demo Finch", "living": true, "sex": "F", "born": 1964, "parents": ["a"] },
+    { "id": "n", "name": "Demo Lark", "living": true, "sex": "M", "born": 1969, "parents": ["l"] }
+  ],
+  "plates": [
+    {
+      "file": "inlet.png", "approved": true,
+      "caption": { "en": "The ferry on the inlet", "es": "El transbordador en la ensenada" },
+      "boxes": [
+        { "rect": [35, 16, 30, 54], "text": { "en": "Ingrid’s sail. Look for the red pennant.", "es": "La vela de Ingrid. Busca la bandera roja." } },
+        { "rect": [22, 70, 55, 18], "text": { "en": "Rafael shaped the hull.", "es": "Rafael dio forma al casco." } }
+      ]
+    },
+    {
+      "file": "shed.png", "approved": true,
+      "caption": { "en": "The old boathouse", "es": "El antiguo cobertizo" },
+      "boxes": [
+        { "rect": [42, 49, 16, 37], "text": { "en": "The door still bears the flood marks.", "es": "Quedan marcas de agua en la puerta." } }
+      ]
+    }
+  ],
+  "places": [
+    { "name": { "en": "Thimble Point", "es": "Punta Dedal" }, "lat": 43.31, "lon": -2.99, "approved": true, "note": "Start at the ferry landing." },
+    { "name": { "en": "Pear Orchard", "es": "El peral" }, "lat": 43.26, "lon": -2.89, "approved": true, "note": "Walk the old garden wall." },
+    { "name": { "en": "Red Thread Bay", "es": "Bahía del Hilo Rojo" }, "lat": 43.37, "lon": -2.82, "approved": true, "note": "Finish at the boathouse." }
+  ]
+}

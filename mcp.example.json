@@ -1,0 +1,36 @@
+{
+  "mcp": {
+    "servers": {
+      "riksarkivet": {
+        "type": "remote",
+        "url": "https://riksarkivet-ra-mcp.hf.space/mcp",
+        "disabled": true
+      },
+      "nara-catalog": {
+        "type": "local",
+        "command": ["uvx", "nara-catalog-mcp"],
+        "disabled": true
+      },
+      "norway-archives": {
+        "type": "local",
+        "command": ["uvx", "norway-archives-mcp"],
+        "disabled": true
+      },
+      "us-places": {
+        "type": "local",
+        "command": ["uvx", "us-places-mcp"],
+        "disabled": true
+      },
+      "libofcongress": {
+        "type": "local",
+        "command": ["npx", "-y", "@cyanheads/libofcongress-mcp-server"],
+        "disabled": true
+      },
+      "genealogy": {
+        "type": "local",
+        "command": ["npx", "-y", "@cyanheads/genealogy-mcp-server"],
+        "disabled": true
+      }
+    }
+  }
+}

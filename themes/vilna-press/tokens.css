@@ -1,0 +1,11 @@
+[data-theme="vilna-press"] { --paper: #f6e9cb }
+[data-theme="vilna-press"] { --ink: #152545 }
+[data-theme="vilna-press"] { --accent: #931d32 }
+[data-theme="vilna-press"] { --rule: 4px double #97712e }
+[data-theme="vilna-press"] { --display: "Iowan Old Style", "Book Antiqua", Georgia, serif }
+[data-theme="vilna-press"] { --gap: clamp(2rem, 5vw, 4.5rem) }
+@media print {
+  [data-theme="vilna-press"] { --paper: #fffaf0 }
+  [data-theme="vilna-press"] { --gap: 20pt }
+  [data-theme="vilna-press"] { --rule: 3pt double #896529 }
+}

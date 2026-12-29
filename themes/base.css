@@ -1,0 +1,56 @@
+* { box-sizing: border-box }
+body { background: var(--paper) }
+body { color: var(--ink) }
+body { font: 1.125rem/1.6 Georgia, serif }
+body { max-width: 72rem }
+body { margin: auto }
+body { padding: clamp(1rem, 4vw, 3rem) }
+body { overflow-wrap: anywhere }
+h1, h2, h3 { font: 500 1.6rem/1.1 var(--display) }
+h1, h2, h3 { text-wrap: balance }
+h1 { font-size: clamp(2.5rem, 6vw, 5.2rem) }
+h1 { letter-spacing: -.035em }
+h1 { margin: .65em 0 }
+h2 { font-size: clamp(1.75rem, 3vw, 2.6rem) }
+h2 { margin: .5em 0 }
+p { max-width: 62ch }
+main > section { margin-block: var(--gap) }
+main > section, header, footer { border-top: var(--rule) }
+main > section, header, footer { padding-top: 1rem }
+small, label, nav, figcaption, button, select, .folio { font: 500 .95rem/1.5 "Avenir Next", Candara, sans-serif }
+.folio { color: var(--accent) }
+.folio { text-transform: uppercase }
+.folio { letter-spacing: .12em }
+.folio { font-size: .875rem }
+a, button { color: var(--accent) }
+a { text-underline-offset: .23em }
+a:hover { text-decoration-thickness: .16em }
+button, select { background: var(--paper) }
+button, select { color: var(--ink) }
+button, select { border: 1px solid currentColor }
+button, select { padding: .45rem .8rem }
+button, select { min-height: 2.75rem }
+button, select { max-width: 100% }
+button, select { cursor: pointer }
+button:hover { color: var(--paper) }
+button:hover { background: var(--accent) }
+:focus-visible { outline: 3px solid var(--accent) }
+:focus-visible { outline-offset: 3px }
+nav, .controls { display: flex }
+nav, .controls { flex-wrap: wrap }
+nav, .controls { align-items: center }
+nav, .controls { gap: .8rem 1.5rem }
+nav { justify-content: space-between }
+figure { margin: 1.5rem 0 }
+img, svg { display: block }
+img, svg { max-width: 100% }
+figcaption { margin-top: .5rem }
+@media print {
+  body { padding: 0 }
+  body { font-size: 12pt }
+  nav, .screen { display: none }
+  h1 { font-size: 35pt }
+  h2 { font-size: 24pt }
+  figure, li { break-inside: avoid }
+  h1, h2 { break-after: avoid }
+}

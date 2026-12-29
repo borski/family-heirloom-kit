@@ -1,0 +1,14 @@
+{
+  "name": "family-heirloom-kit",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "build": "bun site/build.mjs",
+    "verify": "bun test",
+    "verify:browser": "bun tests/browser.mjs",
+    "book": "bun book/build.mjs",
+    "atlas": "bun atlas/build.mjs",
+    "tk": "bun swarm/tk.mjs"
+  }
+}

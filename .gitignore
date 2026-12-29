@@ -1,0 +1,14 @@
+/dist/
+/.swarm/
+/private/
+/.checks-*/
+/.wrangler/
+.env*
+.DS_Store
+node_modules/
+*.ged
+*.gedcom
+*.pdf
+*.sqlite*
+archive.json
+!examples/demo-family/archive.json

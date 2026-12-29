@@ -1,0 +1,11 @@
+[data-theme="classic-folio"] { --paper: #f8f7f2 }
+[data-theme="classic-folio"] { --ink: #242c30 }
+[data-theme="classic-folio"] { --accent: #145957 }
+[data-theme="classic-folio"] { --rule: 1px solid #778e8b }
+[data-theme="classic-folio"] { --display: Baskerville, "Palatino Linotype", Georgia, serif }
+[data-theme="classic-folio"] { --gap: clamp(2rem, 5vw, 4rem) }
+@media print {
+  [data-theme="classic-folio"] { --paper: #fdfdfb }
+  [data-theme="classic-folio"] { --gap: 18pt }
+  [data-theme="classic-folio"] { --rule: .6pt solid #536565 }
+}

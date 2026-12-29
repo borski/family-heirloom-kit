@@ -1,0 +1,41 @@
+import { existsSync, readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+export function auditHTML(html) {
+  const sheets = [...html.matchAll(/<article class="sheet">([\s\S]*?)<\/article>/g)]
+  if (!sheets.length || !/@page\s*\{\s*size:\s*letter/i.test(html) ||
+    !/\.sheet\s*\{\s*break-after:\s*page/.test(html) || !html.includes('height: 10in')) {
+    throw new Error('Missing US Letter page geometry or breaks')
+  }
+  for (const [i, [, sheet]] of sheets.entries()) {
+    const plain = sheet.replace(/<[^>]*>/g, '').replace(/&[^&\s]{1,7}\x3b/g, ' ')
+    if (plain.length > 1950 || /<h[12]>[^<]{121}/.test(sheet) || /<img(?! src="data:image\/)/.test(sheet)) {
+      throw new Error(`Page ${i + 1} exceeds the print budget or uses an external plate`)
+    }
+  }
+  return sheets.length
+}
+
+export function chrome(args) {
+  const executable = process.env.CHROME_BIN || ['chromium', 'chromium-browser', 'google-chrome'].map(x => Bun.which(x)).find(Boolean)
+    || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+  if (!existsSync(executable)) throw new Error('Set CHROME_BIN to a Chromium executable')
+  const result = Bun.spawnSync([executable, '--headless', '--disable-background-networking', '--disable-sync',
+    '--no-first-run', '--disable-extensions', ...args], { timeout: 30000 })
+  if (result.exitCode !== 0) throw new Error('Chromium could not complete the print check')
+  return result.stdout.toString()
+}
+
+export function auditLayout(path) {
+  const url = pathToFileURL(resolve(path)).href
+  const expected = auditHTML(readFileSync(path, 'utf8'))
+  const dom = chrome(['--window-size=1200,1200', '--virtual-time-budget=1500', '--dump-dom', `${url}#audit`])
+  if (!dom.includes(`data-checked="${expected}"`)) throw new Error('Chromium detected overflow, an unreadable image or a missing page')
+}
+
+if (import.meta.main) {
+  const path = Bun.argv[2] || 'dist/book.html'
+  auditLayout(path)
+  console.log('Book fits US Letter')
+}

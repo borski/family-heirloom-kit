@@ -1,0 +1,45 @@
+.spread { display: grid }
+.spread { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr) }
+.spread { align-items: center }
+.spread { gap: 1.5rem var(--gap) }
+.fan { width: 100% }
+.fan { font: 16px var(--display) }
+.fan { text-anchor: middle }
+.fan path { fill: color-mix(in srgb, var(--accent) 14%, var(--paper)) }
+.fan path { stroke: var(--paper) }
+.fan path { stroke-width: 3 }
+.fan .even path { fill: color-mix(in srgb, var(--accent) 25%, var(--paper)) }
+.fan text { fill: var(--ink) }
+.fan circle, .fan a:is(:hover,:focus) path { fill: var(--accent) }
+.fan .root, .fan a:is(:hover,:focus) text { fill: var(--paper) }
+.ladder { list-style: none }
+.ladder { padding: 0 0 0 1rem }
+.ladder li { border-left: var(--rule) }
+.ladder li { padding: .2rem 0 .6rem 1.25rem }
+.ladder li::before { content: "○" }
+.ladder li::before { margin-left: -1.9rem }
+.ladder li::before { background: var(--paper) }
+.ladder li::before { margin-right: 1rem }
+.ladder small { display: block }
+.horizon { display: grid }
+.horizon { grid-template-columns: minmax(8rem, 1fr) 2fr }
+.horizon { align-items: center }
+.horizon { gap: .8rem }
+.horizon { margin-block: .5rem }
+.horizon svg { width: 100% }
+.horizon rect { fill: var(--accent) }
+.horizon line { stroke: var(--ink) }
+.reader { position: relative }
+.reader img { width: 100% }
+.reader button { position: absolute }
+.reader button { border: 2px dashed var(--paper) }
+.reader button { outline: 1px solid var(--ink) }
+.reader button { background: transparent }
+.reader button { min-height: 0 }
+.reader button:is(:hover,:focus,.active) { background: color-mix(in srgb, var(--paper) 30%, transparent) }
+.reader button:is(:hover,:focus,.active) { outline: 3px solid var(--accent) }
+.reader button:is(:hover,:focus,.active) { border-style: solid }
+.notes { min-height: 3.25em }
+@media (max-width: 48rem) {
+  .spread { grid-template-columns: minmax(0, 1fr) }
+}
