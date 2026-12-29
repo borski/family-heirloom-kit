@@ -50,7 +50,8 @@ func chrome(bin, profile string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	flags := []string{"--headless", "--disable-background-networking", "--disable-sync", "--no-first-run",
-		"--disable-extensions", "--host-resolver-rules=MAP * ~NOTFOUND", "--user-data-dir=" + profile}
+		"--disable-extensions", "--use-mock-keychain", "--password-store=basic",
+		"--host-resolver-rules=MAP * ~NOTFOUND", "--user-data-dir=" + profile}
 	out, err := exec.CommandContext(ctx, bin, append(flags, args...)...).Output()
 	if err != nil {
 		return nil, fmt.Errorf("Chromium print check failed: %w", err)

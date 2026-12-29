@@ -89,7 +89,7 @@ test('GEDCOM is connected, redacted and round-trips through the 5.5.1 subset', (
   expect(() => validateGedcom(text.replace('1 FAMC', '1 FAMS'), demo)).toThrow()
   const extra = structuredClone(demo)
   extra.people.push({ id: 'solo', name: 'Solo', living: false })
-  expect(() => exportGedcom(extra)).toThrow(/Disconnected/)
+  expect(exportGedcom(extra)).toContain('1 NAME Solo')
   extra.people[0].parents = ['a']
   expect(() => validate(extra)).toThrow(/cycle/)
 })

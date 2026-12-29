@@ -46,9 +46,11 @@ func readMemorial(data []byte, lang string) (archive.Archive, memorial, error) {
 	if !language.MatchString(lang) || !m.Approved {
 		return a, m, errors.New("choose an approved dossier language")
 	}
+	coverRole := a.Plates[0].Role
 	if len(a.People) != 1 || a.People[0].Living || a.People[0].Died == 0 || len(a.Plates) != 3 ||
-		a.Plates[0].Role != "portrait" || len(a.Plates[1].Boxes) == 0 || len(a.Plates[2].Boxes) == 0 {
-		return a, m, errors.New("a memorial needs one deceased subject with a death year, an approved portrait and two annotated records")
+		(coverRole != "portrait" && coverRole != "place" && coverRole != "document") ||
+		len(a.Plates[1].Boxes) == 0 || len(a.Plates[2].Boxes) == 0 {
+		return a, m, errors.New("a memorial needs one deceased subject with a death year, an approved cover plate (portrait, place or document) and two annotated records")
 	}
 	if len(m.Records) != 2 || len(m.Citations) == 0 || len(m.Timeline) == 0 || len(m.Locations) == 0 {
 		return a, m, errors.New("missing record notes, citations, timeline or locator")

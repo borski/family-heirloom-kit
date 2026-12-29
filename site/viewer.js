@@ -194,18 +194,21 @@ function family() {
       tr('No earlier generation recorded.', 'No consta una generación anterior.')}</figcaption></figure>
     <article aria-live="polite"><span class="folio">${dates(p)}</span><h2 tabindex="-1" id="selected">${name(p.id)}</h2>
     <p>${safe(local(p.bio))}</p><small>${safe(p.source ?? '')}</small></article></div></section>
-    <section class="spread" id="kin"><div><span class="folio">${tr('Path finder', 'Buscar parentesco')}</span>
+    ${people.length > 1 ? `<section class="spread" id="kin"><div><span class="folio">${tr('Path finder', 'Buscar parentesco')}</span>
     <h2>${tr('Relationship ladder', 'Línea de parentesco')}</h2>
     <label>${name(current)} ${tr('to', 'a')} <select id="target">${options(target)}</select></label></div>
-    <div id="route" aria-live="polite">${ladder()}</div></section>`
+    <div id="route" aria-live="polite">${ladder()}</div></section>` : ''}`
 }
 
 function bindFamily() {
   document.querySelector('#person').onchange = event => selectPerson(event.target.value)
   document.querySelector('#reset').onclick = () => selectPerson(people[0].id)
-  document.querySelector('#target').onchange = event => {
-    target = event.target.value
-    document.querySelector('#route').innerHTML = ladder()
+  const targetSelect = document.querySelector('#target')
+  if (targetSelect) {
+    targetSelect.onchange = event => {
+      target = event.target.value
+      document.querySelector('#route').innerHTML = ladder()
+    }
   }
 }
 

@@ -71,14 +71,12 @@ export function validateGedcom(text, source) {
     const link = line.match(/^1 (?:FAM[SC]|HUSB|WIFE|CHIL) (@[IF]\d+@)$/)
     if (link) current.add(link[1])
   }
-  const queue = new Set([graph.keys().next().value])
-  for (const id of queue) {
-    for (const other of graph.get(id)) {
+  if (graph.size === 0) throw new Error('Empty GEDCOM')
+  for (const [id, targets] of graph) {
+    for (const other of targets) {
       if (!graph.get(other)?.has(id)) throw new Error('Nonreciprocal family reference')
-      queue.add(other)
     }
   }
-  if (queue.size !== graph.size || graph.size < 2) throw new Error('Disconnected individual')
 }
 
 export function exportGedcom(source) {

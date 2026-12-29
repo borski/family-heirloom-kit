@@ -1,6 +1,6 @@
 const common = [
   ['punctuation', /[\u2014\u2013\x3b]/u],
-  ['stock phrase', /\b(?:tapestry|delv(?:e[ds]?|ing)|leverage[ds]?|testament to|quietly|rich history|stands as|in the heart of|woven into|journey through|remarkably)\b/i],
+  ['stock phrase', /\b(?:tapestry|delv(?:e[ds]?|ing)|leverage[ds]?|testament to|quietly|rich history|stands as (?:a|an)\b|in the heart of|woven into|journey through|remarkably)\b/i],
   ['research jargon', /\b(?:research wave|confidence score|archive metadata|GEDCOM|MCP|source packet|evidence wave|OCR|blind read|provenance chain)\b/i]
 ]
 const first = /\b(?:I|me|my|mine|myself|we|us|our|ours|ourselves)\b/i

@@ -23,7 +23,8 @@ export function chrome(args) {
     || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
   if (!existsSync(executable)) throw new Error('Set CHROME_BIN to a Chromium executable')
   const result = Bun.spawnSync([executable, '--headless', '--disable-background-networking', '--disable-sync',
-    '--no-first-run', '--disable-extensions', '--host-resolver-rules=MAP * ~NOTFOUND', ...args], { timeout: 45000, maxBuffer: 64 * 1024 * 1024 })
+    '--no-first-run', '--disable-extensions', '--use-mock-keychain', '--password-store=basic',
+    '--host-resolver-rules=MAP * ~NOTFOUND', ...args], { timeout: 45000, maxBuffer: 64 * 1024 * 1024 })
   if (result.exitCode !== 0) throw new Error('Chromium could not complete the print check')
   return result.stdout.toString()
 }

@@ -136,23 +136,15 @@ func connected(data string) error {
 			graph[id][fields[2]] = true
 		}
 	}
-	seen := map[string]bool{id: true}
-	queue := []string{id}
-	for len(queue) > 0 {
-		node := queue[0]
-		queue = queue[1:]
-		for target := range graph[node] {
+	if len(graph) == 0 {
+		return errors.New("empty GEDCOM")
+	}
+	for node, targets := range graph {
+		for target := range targets {
 			if !graph[target][node] {
 				return errors.New("nonreciprocal family reference")
 			}
-			if !seen[target] {
-				seen[target] = true
-				queue = append(queue, target)
-			}
 		}
-	}
-	if len(graph) < 2 || len(seen) != len(graph) {
-		return errors.New("disconnected individual")
 	}
 	return nil
 }

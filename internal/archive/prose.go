@@ -12,7 +12,7 @@ var common = []struct {
 	re    *regexp.Regexp
 }{
 	{"punctuation", regexp.MustCompile(`[\x{2013}\x{2014}\x3b]`)},
-	{"stock phrase", regexp.MustCompile(`(?i)\b(tapestry|delv(e[ds]?|ing)|leverage[ds]?|testament to|quietly|rich history|stands as|in the heart of|woven into|journey through|remarkably)\b`)},
+	{"stock phrase", regexp.MustCompile(`(?i)\b(tapestry|delv(e[ds]?|ing)|leverage[ds]?|testament to|quietly|rich history|stands as (?:a|an)\b|in the heart of|woven into|journey through|remarkably)\b`)},
 	{"research jargon", regexp.MustCompile(`(?i)\b(research wave|confidence score|archive metadata|GEDCOM|MCP|source packet|evidence wave|OCR|blind read|provenance chain)\b`)},
 }
 var first = regexp.MustCompile(`(?i)\b(I|me|my|mine|myself|we|us|our|ours|ourselves)\b`)

@@ -176,9 +176,12 @@ func TestGEDCOMRoundTrip(t *testing.T) {
 	if err != nil || !other.People[0].Living {
 		t.Fatal("inferred a death from an approximate date", err)
 	}
-	a.People = append(a.People, Person{ID: "solo", Name: "Solo", Sex: "U"})
-	if _, err := a.GEDCOM(); err == nil {
-		t.Fatal("disconnected member accepted")
+	a.People = append(a.People, Person{ID: "solo", Name: "Solo", Sex: "U", Living: false, Died: 1920})
+	if _, err := a.GEDCOM(); err != nil {
+		t.Fatal("valid early-research unlinked deceased lead rejected:", err)
+	}
+	if err := connected("0 @I1@ INDI\r\n1 FAMS @F1@\r\n0 @F1@ FAM\r\n0 TRLR\r\n"); err == nil {
+		t.Fatal("nonreciprocal family reference accepted")
 	}
 }
 
