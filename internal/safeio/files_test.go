@@ -29,7 +29,7 @@ func TestInstallVerifiesMovedBytesAndRecoversWithoutClobbering(t *testing.T) {
 		}
 		// A missing draft also exercises recovery after a successful hash check.
 		err := installMoved(name, draft, backup, digest)
-		if err == nil || tc.original == "edit" && !strings.Contains(err.Error(), "changed during import") {
+		if err == nil || tc.original == "edit" && !strings.Contains(err.Error(), "changed during replacement") {
 			t.Fatal("unexpected import result", tc, err)
 		}
 		path := name

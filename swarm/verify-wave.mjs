@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto'
-import { chmodSync, lstatSync, readFileSync, readdirSync } from 'node:fs'
-import { posix, join } from 'node:path'
+import { chmodSync, closeSync, lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs'
+import { dirname, posix, join, resolve } from 'node:path'
 import { decodeEntities } from '../gates/redact.mjs'
-import { writePrivate } from '../lib/output.mjs'
+import { archivePath } from '../lib/archive.mjs'
+import { projectLock, stageBuild, writePrivate } from '../lib/output.mjs'
 
 function* files(root, prefix = '') {
   for (const entry of readdirSync(join(root, prefix), { withFileTypes: true })) {
@@ -30,12 +31,23 @@ function destination(text) {
 }
 
 function* candidates(text) {
-  // Keep the comma inside a data URL, but skip descriptors such as 2x.
-  while ((text = text.replace(/^[,\s]+/, ''))) {
-    const [url] = text.match(/^(?:data:\S*|[^,\s]+)/i)
-    yield url
-    text = text.slice(url.length)
-    if (!url.endsWith(',')) text = text.replace(/^[^,]*/, '')
+  // WHATWG srcset splitting loop and descriptor tokenizer. Interior
+  // commas are URL characters, not separators, even for local filenames.
+  let pos = 0
+  while (pos < text.length) {
+    while (pos < text.length && /[, \t\r\n\f]/.test(text[pos])) pos++
+    if (pos === text.length) return
+    const start = pos
+    while (pos < text.length && !/[ \t\r\n\f]/.test(text[pos])) pos++
+    const url = text.slice(start, pos)
+    yield url.replace(/,+$/, '')
+    if (url.endsWith(',')) continue
+    let parens = false
+    while (pos < text.length) {
+      const c = text[pos++]
+      if (c === ',' && !parens) break
+      if (c === '(' || c === ')') parens = c === '('
+    }
   }
 }
 
@@ -45,8 +57,9 @@ function* references(text) {
     element(tag) {
       if (tag.tagName === 'base') throw new Error('HTML base element changes evidence links')
       for (const [key, value] of tag.attributes) {
-        if (key === 'srcset') urls.push(...candidates(decodeEntities(value).trim()))
-        else if (['src', 'href', 'xlink:href', 'poster'].includes(key) || (tag.tagName === 'object' && key === 'data')) {
+        if (key === 'srcset' || (tag.tagName === 'link' && key === 'imagesrcset')) {
+          for (const url of candidates(decodeEntities(value))) urls.push(url)
+        } else if (['src', 'href', 'xlink:href', 'poster'].includes(key) || (tag.tagName === 'object' && key === 'data')) {
           urls.push(decodeEntities(value).trim())
         }
       }
@@ -54,7 +67,7 @@ function* references(text) {
   }).transform(text)
   yield* urls
   // Unwrap nested list and quote markers, including continuation lines.
-  text = text.replace(/^[ \t]*(?:(?:>|(?:[-+*]|\d+[.)])[ \t])[ \t]*)+/gm, '')
+  text = text.replace(/\r\n?/g, '\n').replace(/^[ \t]*(?:(?:>|(?:[-+*]|\d+[.)])[ \t])[ \t]*)+/gm, '')
   for (const m of text.matchAll(/\]\(\s*/g)) yield destination(text.slice(m.index + m[0].length))
   const refs = /^\s*\[(?:\\.|[^\]\\])+\]:\s*(<[^<>\r\n]*>|\S+)/gm
   for (const match of text.matchAll(refs)) yield destination(match[1])
@@ -72,7 +85,7 @@ function checkLinks(path, text, paths) {
   }
 }
 
-export function verifyWave(root, write = false) {
+function checkWave(root, write) {
   if (!lstatSync(root).isDirectory()) throw new Error('Use a private evidence directory, not a link')
   const paths = new Set([...files(root)].sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b))))
   const manifest = join(root, 'manifest.json')
@@ -93,9 +106,45 @@ export function verifyWave(root, write = false) {
   const content = JSON.stringify(rows, null, 2).replaceAll('\u2028', '\\u2028').replaceAll('\u2029', '\\u2029') + '\n'
   if (write) {
     chmodSync(root, 0o700)
-    writePrivate(manifest, content)
+    // Stage beside the case directory, never among the files being hashed.
+    writePrivate(manifest, content, dirname(root))
   } else if (readFileSync(manifest, 'utf8') !== content) throw new Error('Evidence manifest changed')
   return rows
+}
+
+export function verifyWave(root, write = false) {
+  root = resolve(root)
+  const lock = projectLock(dirname(root))
+  try {
+    return checkWave(root, write)
+  } finally {
+    closeSync(lock)
+  }
+}
+
+// Only the outer transaction receives the locked project directory. Nested
+// book and atlas builds share that evidence check and archive snapshot.
+export async function stagePublication({ out, input }, prepare) {
+  let sourceLock
+  try {
+    return await stageBuild(out, (stage, project) => {
+      if (project) {
+        const evidence = join(project, 'case')
+        if (lstatSync(evidence, { throwIfNoEntry: false })) checkWave(evidence, false)
+        // A separate export directory must not bypass the input project's
+        // gate. Keep its lock through the final install as well.
+        const source = dirname(realpathSync(archivePath(input)))
+        const records = join(source, 'case')
+        if (source !== realpathSync(project) && lstatSync(records, { throwIfNoEntry: false })) {
+          sourceLock = projectLock(source)
+          checkWave(records, false)
+        }
+      }
+      return prepare(stage)
+    })
+  } finally {
+    if (sourceLock !== undefined) closeSync(sourceLock)
+  }
 }
 
 if (import.meta.main) {

@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { build } from '../site/build.mjs'
-import { chrome } from '../book/audit.mjs'
+import { chrome, measured } from '../book/audit.mjs'
 import { options, root } from '../lib/archive.mjs'
 
 // Execute in a disposable copy of the demo. No browser driver or HTTP server.
@@ -163,6 +163,10 @@ try {
   for (const file of readdirSync(dir)) {
     if ((statSync(join(dir, file)).mode & 0o777) !== 0o600) throw new Error(`Permissions on ${file}`)
   }
+  const book = pathToFileURL(join(dir, 'book.html')).href
+  const audit = chrome(['--window-size=1200,1200', '--virtual-time-budget=1500', '--dump-dom', `${book}#audit`])
+  if (!measured(audit, 14) || audit.includes('data:image/')) throw new Error('Expected compact book measurement')
+  if (!readFileSync(join(dir, 'book.html'), 'utf8').includes('data:image/')) throw new Error('Lost inline plates')
   for (const file of ['index.html', 'atlas.html']) {
     const path = join(dir, file)
     const original = readFileSync(path, 'utf8')

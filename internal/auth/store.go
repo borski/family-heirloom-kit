@@ -40,7 +40,7 @@ type state struct {
 
 var invalid = errors.New("invalid or unsupported cookie data")
 var domain = regexp.MustCompile(`^\.?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
-var restricted = regexp.MustCompile(`(?i)(^|\.)(familysearch|ancestry|gedmatch|myheritage|23andme|familytreedna)\.`)
+var restricted = regexp.MustCompile(`(?i)(^|\.)(familysearch|ancestry|ancestrylibrary|ancestryinstitution|geni|gedmatch|myheritage|23andme|familytreedna)\.`)
 
 func checkDomain(host string) error {
 	if restricted.MatchString(host) {

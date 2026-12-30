@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { css, load, options, read, render, root, script, themes } from '../lib/archive.mjs'
 import { stageBuild } from '../lib/output.mjs'
 import { build } from '../site/build.mjs'
-import { auditHTML, measured } from '../book/audit.mjs'
+import { auditHTML, chrome, measured } from '../book/audit.mjs'
 import { auditPDF, buildBook } from '../book/build.mjs'
 import { buildAtlas } from '../atlas/build.mjs'
 import { assertCleanZeroLeak, checkHTML, redact } from '../gates/redact.mjs'
@@ -26,7 +26,7 @@ const mode = path => statSync(file(path)).mode & 0o777
 test('the package, CLI and showcase advertise one version and document unlinked GEDCOM exports', () => {
   const read = name => readFileSync(join(root, name), 'utf8')
   const { version } = JSON.parse(read('package.json'))
-  expect(version).toBe('0.2.9')
+  expect(version).toBe('0.2.10')
   expect(read('cmd/heirloom/main.go')).toContain(`heirloom v${version}`)
   for (const page of ['index', 'attribution']) expect(read(`docs-site/${page}.html`)).toContain(`Family Heirloom Kit · ${version}`)
   expect(read('README.md')).toContain('unlinked people and separate branches')
@@ -228,6 +228,81 @@ test('empty evidence needs no manifest but cannot be baselined or retain a stale
   expect(text('manifest.json')).toBe('[]\n')
 })
 
+test('manifest enumeration and atomic installation share the publication lock and stage outside case', async () => {
+  const evidence = file('case')
+  mkdirSync(evidence)
+  writeFileSync(file('case/log.md'), 'Reviewed')
+  await stageBuild(file('dist'), () => {
+    for (const write of [true, false]) expect(() => verifyWave(evidence, write)).toThrow(/project lock/)
+  })
+  const rename = fs.renameSync
+  let installed = false
+  const spy = spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+    expect(to).toBe(file('case/manifest.json'))
+    expect(from.startsWith(evidence + '/')).toBe(false)
+    expect(readdirSync(evidence)).toEqual(['log.md'])
+    expect(() => verifyWave(evidence, true)).toThrow(/project lock/)
+    installed = true
+    return rename(from, to)
+  })
+  try {
+    expect(verifyWave(evidence, true)).toHaveLength(1)
+  } finally {
+    spy.mockRestore()
+  }
+  expect(installed).toBe(true)
+  expect(verifyWave(evidence)).toHaveLength(1)
+  expect(mode('.heirloom.lock')).toBe(0o600)
+  expect(readdirSync(dir).filter(name => name.startsWith('.checks-write-'))).toBeEmpty()
+})
+
+test('all publication transactions require reviewed evidence and preserve the last edition on drift', async () => {
+  const config = options(['--input', file('archive.json'), '--out', file('dist')])
+  writeFileSync(config.input, JSON.stringify({ title: 'House', people: [{ id: 'a', name: 'Public', living: false }] }))
+  const evidence = file('case')
+  mkdirSync(evidence)
+  await build(config)
+  writeFileSync(file('case/log.md'), 'Reviewed')
+  for (const builder of [build, buildBook, buildAtlas]) {
+    await expect(builder(config)).rejects.toThrow(/manifest/)
+  }
+  expect(verifyWave(evidence, true)).toHaveLength(1)
+  for (const builder of [build, buildBook, buildAtlas]) await builder(config)
+  const exported = file('export/dist')
+  const rename = fs.renameSync
+  let checked = false
+  const spy = spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+    if (to === join(exported, 'atlas.html')) {
+      expect(() => verifyWave(evidence, true)).toThrow(/project lock/)
+      checked = true
+    }
+    return rename(from, to)
+  })
+  try {
+    await buildAtlas({ ...config, out: exported })
+  } finally {
+    spy.mockRestore()
+  }
+  expect(checked).toBe(true)
+  const live = readdirSync(config.out).map(name => [name, text(`dist/${name}`)])
+  writeFileSync(config.input, text('archive.json').replace('House', 'Changed'))
+  writeFileSync(file('case/log.md'), 'Unreviewed')
+  for (const builder of [build, buildBook, buildAtlas]) {
+    await expect(builder(config)).rejects.toThrow(/manifest changed/)
+    for (const [name, content] of live) expect(text(`dist/${name}`)).toBe(content)
+  }
+  await expect(build({ ...config, out: exported })).rejects.toThrow(/manifest changed/)
+  rmSync(evidence, { recursive: true })
+  symlinkSync(file('dist'), evidence)
+  for (const builder of [build, buildBook, buildAtlas]) await expect(builder(config)).rejects.toThrow(/directory/)
+})
+
+test('project locks are ignored at every depth', () => {
+  const ignore = readFileSync(join(root, '.gitignore'), 'utf8').split('\n')
+  expect(ignore).toContain('.heirloom.lock')
+  expect(ignore).not.toContain('/.heirloom.lock')
+})
+
 test('evidence rejects HTML base elements and checks namespaced SVG references', () => {
   writeFileSync(file('scan.pdf'), 'record')
   for (const path of ['log.html', 'log.htm', 'log.md']) {
@@ -292,6 +367,34 @@ test('manifest balances Markdown destinations and checks every local srcset cand
     '<img srcset="data:image/png\x3bbase64,YQ==, missing.jpg 2x">']) {
     writeFileSync(file('log.md'), bad)
     expect(() => verifyWave(dir, true)).toThrow(/link/)
+  }
+})
+
+test('srcset and preload candidate tokenization distinguishes interior commas, trailing commas and descriptors', () => {
+  for (const name of ['a.jpg', 'b.jpg', 'x,y.jpg', '\u00a0a.jpg']) writeFileSync(file(name), name)
+  for (const prefix of ['<img srcset="', '<source SRCSET="', '<link rel="preload" as="image" IMAGESRCSET="']) {
+    for (const good of ['x,y.jpg 2x', 'x,y.jpg,', ',, \ta.jpg,,, \fb.jpg 2x', 'a.jpg (foo, bar), b.jpg 2x',
+      'a.jpg 1x,b.jpg 2x', 'data:image/png\x3bbase64,YQ==, b.jpg 2x', '\u00a0a.jpg 1x']) {
+      writeFileSync(file('log.html'), `${prefix}${good}">`)
+      expect(verifyWave(dir, true)).toHaveLength(5)
+    }
+    for (const bad of ['a.jpg,b.jpg 2x', 'a.jpg,b.jpg', 'a.jpg, missing.jpg', 'a.jpg (x,y),missing.jpg 2x',
+      'missing.jpg,', 'a.jpg,,, ../b.jpg', 'a.jpg&#44\x3bb.jpg 2x', 'a.jpg\u00a02x']) {
+      writeFileSync(file('log.html'), `${prefix}${bad}">`)
+      expect(() => verifyWave(dir, true)).toThrow(/link/)
+    }
+  }
+})
+
+test('CR-only Markdown checks references but hashes the original bytes', () => {
+  writeFileSync(file('scan.pdf'), 'record')
+  const raw = 'See [scan].\r[scan]: scan.pdf\r'
+  writeFileSync(file('log.md'), raw)
+  const [row] = verifyWave(dir, true)
+  expect(row).toEqual({ path: 'log.md', sha256: createHash('sha256').update(raw).digest('hex'), bytes: raw.length })
+  for (const bad of ['See [scan].\r[scan]: missing.pdf\r', 'See [scan].\r> [scan]:\r> missing.pdf\r']) {
+    writeFileSync(file('log.md'), bad)
+    for (const write of [true, false]) expect(() => verifyWave(dir, write)).toThrow(/link/)
   }
 })
 
@@ -513,7 +616,7 @@ test('checkout edits cannot become their own vendor digest or skip first-party s
   }
 })
 
-test('reviewed digests bind exact stock script bytes and complete layout styles', () => {
+test('reviewed digests bind exact stock template and script bytes and complete layout styles', () => {
   const styles = {
     site: css('site/viewer.css'), atlas: css('atlas/atlas.css'), book: css('book/print.css'),
     dossier: css('book/print.css') + read('dossier/print.css') + '\n'
@@ -551,6 +654,44 @@ test('reviewed scripts and styles support common private names but a one-byte ed
   for (const html of [atlas.replace('</style>', '\n</style>'), '<li>Li</li>', '<li title="Li">Item</li>',
     '<script>const text = "Li"</script>', '<!-- Li -->']) {
     expect(() => checkHTML(html, source)).toThrow(/Private text/)
+  }
+})
+
+test('stock atlas literals never exempt substituted values or edited templates from privacy checks', async () => {
+  const source = { title: 'Liʼs notebook by Ines Alvarez', people: [{ id: 'a', name: 'First', living: false },
+    ...['Li', 'Inés Álvarez', 'Hong', 'Kong', 'Field', 'Day'].map((name, i) => ({ id: `p${i}`, name, living: true }))],
+    places: [{ name: 'China (Hong Kong)', note: 'Field notes', region: 'Driving day', day: 2, lat: 1, lon: 2, approved: true }] }
+  const config = options(['--input', file('archive.json'), '--out', file('dist')])
+  writeFileSync(config.input, JSON.stringify(source))
+  await build(config)
+  const html = text('dist/atlas.html')
+  for (const item of ['[private]ʼs notebook by [private]', 'China ([private] [private])', '[private] notes',
+    'Driving [private]', 'Day 2', 'Field notes', 'China (Hong Kong)', 'Driving day', 'A field atlas']) {
+    expect(html).toContain(item)
+  }
+  for (const [field, value] of [['name', 'China (Hong Kong)'], ['note', 'Field notes'], ['region', 'Driving day']]) {
+    const loaded = load(config)
+    loaded.archive.places[0][field] = value
+    await expect(buildAtlas(config, loaded)).rejects.toThrow(/Private text/)
+  }
+  const cwd = process.cwd()
+  try {
+    process.chdir(dir)
+    mkdirSync('templates/atlas', { recursive: true })
+    for (const path of ['atlas/atlas.html', 'atlas/stop.html']) {
+      const template = read(path)
+      const override = join('templates', path)
+      writeFileSync(override, template)
+      await buildAtlas(config)
+      for (const edit of ['\n', '<p>Hong</p>', '<p title="Liʼs notebook">Story</p>']) {
+        writeFileSync(override, template + edit)
+        await expect(buildAtlas(config)).rejects.toThrow(/Private text/)
+        expect(text('dist/atlas.html')).toBe(html)
+      }
+      writeFileSync(override, template)
+    }
+  } finally {
+    process.chdir(cwd)
   }
 })
 
@@ -809,6 +950,23 @@ test('a failed live rename rolls back overwritten files, new files and a stale P
   expect(text('dist/book.html')).toBe('new')
   expect(existsSync(file('dist/book.pdf'))).toBe(false)
   expect(readdirSync(dir).filter(name => name.startsWith('.checks-'))).toBeEmpty()
+})
+
+test('the Chromium fallback buffer also fits multiple copies of a 25 MiB portrait in an ejected audit', () => {
+  const previous = process.env.CHROME_BIN
+  process.env.CHROME_BIN = process.execPath
+  const spawn = spyOn(Bun, 'spawnSync').mockImplementation((args, config) => {
+    expect(args).toContain('--dump-dom')
+    expect(config.maxBuffer).toBeGreaterThan(2 * Math.ceil(25 * 1024 * 1024 / 3) * 4)
+    return { exitCode: 0, stdout: Buffer.from('<body data-checked="1">') }
+  })
+  try {
+    expect(measured(chrome(['--dump-dom']), 1)).toBe(true)
+  } finally {
+    spawn.mockRestore()
+    if (previous === undefined) delete process.env.CHROME_BIN
+    else process.env.CHROME_BIN = previous
+  }
 })
 
 test('Chromium resolves a PATH name, isolates each profile and leaves live book files untouched on failed audits', () => {

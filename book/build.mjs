@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { css, decimal, en, escape, escapeText, load, options, render, script } from '../lib/archive.mjs'
-import { stageBuild } from '../lib/output.mjs'
+import { stagePublication } from '../swarm/verify-wave.mjs'
 import { checkProse } from '../gates/prose-hygiene.mjs'
 import { checkHTML } from '../gates/redact.mjs'
 import { auditHTML, auditLayout, chrome } from './audit.mjs'
@@ -26,7 +26,7 @@ export function auditPDF(pdf, pages, title) {
 }
 
 export function buildBook(config, loaded) {
-  return stageBuild(config.out, stage => writeBook(config, stage, loaded ?? load(config)))
+  return stagePublication(config, stage => writeBook(config, stage, loaded ?? load(config)))
 }
 
 async function writeBook(config, stage, { archive, source, archiveDigest }) {

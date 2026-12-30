@@ -116,19 +116,46 @@ func normalize(text string) string {
 // HasText requires a visible value after publication normalization.
 func HasText(text string) bool { return strings.TrimSpace(normalize(text)) != "" }
 
-// Expand the pattern, not the published text. Simple case folding alone
-// doesn't match sharp S to two letters or cover dotted and dotless I.
-var dottedI = regexp.MustCompile("[iIİı]\u0307")
+// Fold only the search copy. Map its byte boundaries back to the original
+// prose, including any trailing marks on a Latin letter. Marks in other
+// scripts still participate in spelling and short-name boundaries.
+func foldMatch(s string) (string, []int) {
+	s = strings.ReplaceAll(s, "`", "'")
+	if strings.IndexFunc(s, func(r rune) bool { return r >= utf8.RuneSelf }) < 0 {
+		return s, nil
+	}
+	var text strings.Builder
+	offsets := make([]int, len(s)+1)
+	latin := false
+	for i, r := range s {
+		if latin && unicode.IsMark(r) {
+			continue
+		}
+		offsets[text.Len()] = i
+		latin = unicode.Is(unicode.Latin, r)
+		if r >= utf8.RuneSelf {
+			switch {
+			case strings.ContainsRune("’‘ʼ′´ʻʽ‛׳ꞌ", r):
+				r = '\''
+			case strings.ContainsRune("“”„‟″״«»", r):
+				r = '"'
+			case strings.ContainsRune("‐‑‒\u2013\u2014―−", r):
+				r = '-'
+			case r == 'ı':
+				r = 'i'
+			case latin:
+				r, _ = utf8.DecodeRuneInString(norm.NFD.String(string(r)))
+			}
+		}
+		text.WriteRune(r)
+	}
+	offsets[text.Len()] = len(s)
+	return text.String(), offsets
+}
+
+// Simple case folding alone doesn't match sharp S to two letters.
 var equivalents = func() *strings.Replacer {
 	var pairs []string
-	for _, group := range []string{"'’‘ʼ′`´ʻʽ‛׳ꞌ", `"“”„‟″״«»`, "-‐‑‒\u2013\u2014―−"} {
-		for _, r := range group {
-			pairs = append(pairs, string(r), "["+group+"]")
-		}
-	}
-	for _, r := range "iIİı" {
-		pairs = append(pairs, string(r), "[iIİı]\u0307?")
-	}
 	for _, s := range []string{"ss", "SS", "Ss", "sS", "ß", "ẞ"} {
 		pairs = append(pairs, s, "(?:ss|ß)")
 	}
@@ -189,9 +216,7 @@ func filters(source object, eligible map[string]bool) ([]filter, error) {
 		if len(term) > 16*1024 {
 			return nil, invalid
 		}
-		// Lowercasing İ can produce two code points. Count it as one
-		// letter and let the pattern consume the optional combining dot.
-		term = dottedI.ReplaceAllString(term, "i")
+		term, _ = foldMatch(term)
 		n := utf8.RuneCountInString(term)
 		short := n <= 3 && !unspaced.MatchString(term)
 		var clitics string
@@ -237,6 +262,8 @@ func (a Archive) clean(value any) string {
 // Match the original text, including intersecting occurrences of the same
 // term. Merge overlaps before writing, never run a rule over a replacement.
 func (a Archive) cleanPart(s string) string {
+	original := s
+	s, offsets := foldMatch(s)
 	var spans [][2]int
 	for _, f := range a.filters {
 		for offset := 0; offset < len(s); {
@@ -259,23 +286,26 @@ func (a Archive) cleanPart(s string) string {
 					continue
 				}
 			}
+			if offsets != nil {
+				start, end = offsets[start], offsets[end]
+			}
 			spans = append(spans, [2]int{start, end})
 		}
 	}
 	if len(spans) == 0 {
-		return s
+		return original
 	}
 	slices.SortFunc(spans, func(x, y [2]int) int { return x[0] - y[0] })
 	var buf strings.Builder
 	last := 0
 	for _, span := range spans {
 		if span[0] >= last {
-			buf.WriteString(s[last:span[0]])
+			buf.WriteString(original[last:span[0]])
 			buf.WriteString(marker)
 		}
 		last = max(last, span[1])
 	}
-	buf.WriteString(s[last:])
+	buf.WriteString(original[last:])
 	return buf.String()
 }
 

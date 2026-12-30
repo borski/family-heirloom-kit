@@ -11,6 +11,26 @@ import (
 	"github.com/borski/family-heirloom-kit/internal/assets"
 )
 
+func TestStripPreservesAnEditorsNewCrop(t *testing.T) {
+	name := filepath.Join(t.TempDir(), "working.jpg")
+	original, clean := []byte("plate and metadata"), []byte("plate")
+	if err := os.WriteFile(name, []byte("new crop"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := installStripped(name, original, clean); err == nil || !strings.Contains(err.Error(), "changed") {
+		t.Fatal("stale strip succeeded", err)
+	}
+	if got, err := os.ReadFile(name); err != nil || string(got) != "new crop" {
+		t.Fatal("lost a newer crop", err)
+	}
+	if err := installStripped(name, []byte("new crop"), clean); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(name); err != nil || string(got) != "plate" {
+		t.Fatal("did not replace the unchanged image", err)
+	}
+}
+
 func TestInstallBuildRemovesLatePDF(t *testing.T) {
 	out := t.TempDir()
 	path := filepath.Join(out, "book.pdf")
@@ -263,6 +283,35 @@ func TestHiddenTextAndNumericReferences(t *testing.T) {
 	}
 }
 
+func TestStylesheetHiddenProjection(t *testing.T) {
+	a, err := archive.Read([]byte(`{"title":"House","people":[{"id":"a","name":"Martin","living":true}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const prose = `<p>Mar<span class="first dr&#97;ft" id="omit"><b>draft</b></span>tin</p>`
+	for _, css := range []string{`.draft { display: none }`, `#omit { VISIBILITY : hidden!important }`, `SPAN{display:/**/none}`,
+		`p{content:"/*"}.draft{display:none}p{content:"*/"}`,
+		`.dr\61 ft, #other { d\69 splay\3a n\6f ne }`, `p > b {color:red} #om\69 t {visibility:\68 idden}`} {
+		style := "<style>" + css + "</style>"
+		for _, page := range []string{style + prose, prose + style, style + `<span class="draft" id="omit">Mar<b>tin</b></span>`} {
+			if err := checkText(a, "atlas.html", []byte(page)); err == nil || !strings.Contains(err.Error(), "private text") {
+				t.Fatal("missed a rendered or hidden name", page, err)
+			}
+		}
+	}
+	for _, css := range []string{`p > .draft {display:none}`, `[id="omit"] {visibility:hidden}`, `.draft, p b {d\69 splay:none}`,
+		`@media screen { .draft {display:none} }`, `.draft {display:none`, `display:none`, `.draft:hover{visibility:hidden}`} {
+		if err := checkText(a, "atlas.html", []byte("<style>"+css+"</style>")); err == nil || !strings.Contains(err.Error(), "hiding selector") {
+			t.Fatal("accepted unparsed hiding rule", css, err)
+		}
+	}
+	for _, css := range []string{`.other{display:none}`, `.draft {display:inline}`, `p > .draft{visibility:visible}`, `/* .draft {display:none} */`} {
+		if err := checkText(a, "atlas.html", []byte(prose+"<style>"+css+"</style>")); err != nil {
+			t.Fatal("removed visible text", css, err)
+		}
+	}
+}
+
 func TestEveryDataURLRequiresApproval(t *testing.T) {
 	a := archive.Archive{Plates: []archive.Plate{{Src: "data:image/png\x3bbase64,QUJD"}}}
 	for _, tag := range []string{
@@ -435,6 +484,32 @@ func TestMeasuredBodyOnly(t *testing.T) {
 	}
 	if err := auditHTML([]byte(`<BODY DATA-CHECKED = "2">`), 2, nil); err == nil || !strings.Contains(err.Error(), "preset") {
 		t.Fatal("preset measurement reached the layout audit", err)
+	}
+}
+
+func TestAtlasProjectionScansArchiveFieldsEvenWhenTheyRepeatStockText(t *testing.T) {
+	l, err := assets.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	r := renderer{Loader: l, theme: "classic-folio", templates: map[string]*template.Template{}}
+	a, err := archive.Read([]byte(`{"title":"House","privateTerms":["Hong","Kong","Field","Day"],
+		"people":[{"id":"a","name":"Public","living":false}],"places":[{"name":"Pier","note":"Route","lat":1,"lon":2,"approved":true}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.atlas(a); err != nil {
+		t.Fatal("rejected stock literals", err)
+	}
+	for field, literal := range map[*string]string{&a.Title.EN: "A field atlas", &a.Places[0].Name.EN: "China (Hong Kong)",
+		&a.Places[0].Note.EN: "Field notes", &a.Places[0].Region: "Driving day"} {
+		original := *field
+		*field = literal
+		if _, err := r.atlas(a); err == nil || !strings.Contains(err.Error(), "private text") {
+			t.Fatal("trusted a private substitution", literal, err)
+		}
+		*field = original
 	}
 }
 

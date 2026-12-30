@@ -72,8 +72,8 @@ func checkBinding(t *testing.T, pdf bool) {
 func TestCommandFeedback(t *testing.T) {
 	t.Chdir(t.TempDir())
 	for _, tc := range []struct{ args, message string }{
-		{"version", "heirloom v0.2.9"},
-		{"--version", "heirloom v0.2.9"},
+		{"version", "heirloom v0.2.10"},
+		{"--version", "heirloom v0.2.10"},
 		{"init family", "Initialized project in family"},
 		{"dossier init memorial", "Initialized dossier in memorial"},
 	} {
@@ -187,6 +187,48 @@ func TestStockEditionWithCommonPrivateNames(t *testing.T) {
 	put(t, css, append(read(t, css), '\n'))
 	if err := run([]string{"build"}, io.Discard); err == nil || !strings.Contains(err.Error(), "private text") {
 		t.Fatal("modified stylesheet skipped privacy checks", err)
+	}
+}
+
+func TestAtlasOnlyExemptsPinnedLiterals(t *testing.T) {
+	t.Chdir(t.TempDir())
+	put(t, "archive.json", []byte(`{"title":"Liʼs notebook by Ines Alvarez","people":[
+		{"id":"a","name":"First","living":false},
+		{"id":"b","name":"Li","living":true},
+		{"id":"c","name":"Inés Álvarez","living":true},
+		{"id":"d","name":"Hong","living":true},
+		{"id":"e","name":"Kong","living":true},
+		{"id":"f","name":"Field","living":true},
+		{"id":"g","name":"Day","living":true}],
+		"places":[{"name":"China (Hong Kong)","note":"Field notes","region":"Driving day","day":2,"lat":1,"lon":2,"approved":true}]}`))
+	command(t, "build")
+	command(t, "verify")
+	const path = "dist/atlas.html"
+	html := string(read(t, path))
+	for _, text := range []string{"[private]ʼs notebook by [private]", "China ([private] [private])", "[private] notes",
+		"Driving [private]", "Day 2", "Field notes", "China (Hong Kong)", "Driving day", "A field atlas"} {
+		if !strings.Contains(html, text) {
+			t.Fatal("missing literal or redacted field", text)
+		}
+	}
+	put(t, path, []byte(strings.Replace(html, "[private] notes", "Field notes", 1)))
+	if err := run([]string{"verify"}, io.Discard); err == nil || !strings.Contains(err.Error(), "atlas.html") {
+		t.Fatal("trusted a substituted literal on disk", err)
+	}
+	put(t, path, []byte(html))
+	for _, name := range []string{"templates/atlas/atlas.html", "templates/atlas/stop.html"} {
+		command(t, "eject", name)
+		command(t, "atlas")
+		stock := read(t, name)
+		for _, change := range []string{"\n", "<p>Hong</p>", `<p title="Liʼs notebook">Story</p>`} {
+			put(t, name, append(stock, change...))
+			for _, cmd := range []string{"atlas", "verify"} {
+				if err := run([]string{cmd}, io.Discard); err == nil || !strings.Contains(err.Error(), "private text") {
+					t.Fatal("trusted a changed template", cmd, name, err)
+				}
+			}
+		}
+		put(t, name, stock)
 	}
 }
 

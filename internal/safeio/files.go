@@ -33,7 +33,7 @@ func Replace(name string, data []byte) error {
 	return os.Rename(f.Name(), name)
 }
 
-// Install accepts either an absent destination (nil) or the untouched demo.
+// Install accepts either an absent destination (nil) or an untouched input.
 // Link a complete draft into an empty slot, never over a direct editor's save.
 func Install(name string, data []byte, previous *[sha256.Size]byte) error {
 	dir, err := os.MkdirTemp(filepath.Dir(name), ".checks-import-*")
@@ -73,14 +73,14 @@ func installMoved(name, draft, backup string, expected [sha256.Size]byte) error 
 		return restore(err)
 	}
 	if sha256.Sum256(original) != expected {
-		return restore(errors.New("destination changed during import"))
+		return restore(errors.New("destination changed during replacement"))
 	}
 	if err := os.Link(draft, name); err != nil {
 		return restore(err)
 	}
 	// An editor may still hold the original file open after the move.
 	if latest, err := Read(backup); err != nil || sha256.Sum256(latest) != expected {
-		return errors.Join(err, fmt.Errorf("original changed during import, preserved at %s", backup))
+		return errors.Join(err, fmt.Errorf("original changed during replacement, preserved at %s", backup))
 	}
 	return os.Remove(backup)
 }

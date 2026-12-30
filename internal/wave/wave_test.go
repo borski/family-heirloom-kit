@@ -2,6 +2,8 @@ package wave
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -117,6 +119,53 @@ func TestMarkdownContainerReferences(t *testing.T) {
 			}
 			if links("log.md", []byte(text+"missing.pdf"), paths) == nil {
 				t.Fatal("missed container reference", text)
+			}
+		}
+	}
+}
+
+func TestSrcsetCandidateTokenizerAndPreload(t *testing.T) {
+	paths := map[string]bool{"a.jpg": true, "b.jpg": true, "x,y.jpg": true, "\u00a0a.jpg": true}
+	for _, prefix := range []string{`<img srcset="`, `<source SRCSET="`, `<link rel="preload" as="image" IMAGESRCSET="`} {
+		for _, good := range []string{"x,y.jpg 2x", "x,y.jpg,", ",, \ta.jpg,,, \fb.jpg 2x", "a.jpg (foo, bar), b.jpg 2x",
+			"a.jpg 1x,b.jpg 2x", "data:image/png;base64,YQ==, b.jpg 2x", "\u00a0a.jpg 1x"} {
+			if err := links("log.html", []byte(prefix+good+`">`), paths); err != nil {
+				t.Fatal("rejected valid candidate URL", prefix, good, err)
+			}
+		}
+		for _, bad := range []string{"a.jpg,b.jpg 2x", "a.jpg,b.jpg", "a.jpg, missing.jpg", "a.jpg (x,y),missing.jpg 2x",
+			"missing.jpg,", "a.jpg,,, ../b.jpg", "a.jpg&#44;b.jpg 2x", "a.jpg\u00a02x"} {
+			if err := links("log.html", []byte(prefix+bad+`">`), paths); err == nil {
+				t.Fatal("missed candidate URL", prefix, bad)
+			}
+		}
+	}
+}
+
+func TestCRMarkdownUsesOriginalManifestBytes(t *testing.T) {
+	dir := t.TempDir()
+	name := filepath.Join(dir, "log.md")
+	raw := []byte("See [scan].\r[scan]: scan.pdf\r")
+	if err := os.WriteFile(filepath.Join(dir, "scan.pdf"), []byte("record"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(name, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Verify(dir, true); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	if err != nil || !bytes.Contains(data, fmt.Appendf(nil, "%x", sha256.Sum256(raw))) {
+		t.Fatal("manifest did not bind original CR bytes", err)
+	}
+	for _, bad := range []string{"See [scan].\r[scan]: missing.pdf\r", "See [scan].\r> [scan]:\r> missing.pdf\r"} {
+		if err := os.WriteFile(name, []byte(bad), 0600); err != nil {
+			t.Fatal(err)
+		}
+		for _, write := range []bool{true, false} {
+			if err := Verify(dir, write); err == nil || !bytes.Contains([]byte(err.Error()), []byte("link")) {
+				t.Fatal("missed CR-only definition", err)
 			}
 		}
 	}

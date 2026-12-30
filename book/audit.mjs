@@ -83,7 +83,9 @@ export function chrome(args) {
   try {
     const result = Bun.spawnSync([executable, '--headless', '--disable-background-networking', '--disable-sync',
       '--no-first-run', '--disable-extensions', '--use-mock-keychain', '--password-store=basic',
-      '--host-resolver-rules=MAP * ~NOTFOUND', `--user-data-dir=${profile}`, ...args], { timeout: 45000, maxBuffer: 64 * 1024 * 1024 })
+      '--host-resolver-rules=MAP * ~NOTFOUND', `--user-data-dir=${profile}`, ...args], {
+      timeout: 45000, maxBuffer: 256 * 1024 * 1024
+    })
     if (result.exitCode !== 0) throw new Error('Chromium could not complete the print check')
     return result.stdout.toString()
   } finally {

@@ -86,6 +86,30 @@ test('name filters fold apostrophes, quotes and dashes without changing public c
   }
 })
 
+test('all punctuation families including modifier letters bound short living names', () => {
+  const source = { people: [{ id: 'a', name: 'Li', living: true }], title: 'Liʼs notebook' }
+  expect(redact(source).title).toBe('[private]ʼs notebook')
+  for (const c of "'’‘ʼ′`´ʻʽ‛׳ꞌ\"“”„‟″״«»-‐‑‒\u2013\u2014―−") {
+    for (const text of [`Li${c}s`, `a${c}Li`]) {
+      expect(redact({ ...source, title: text }).title).toContain('[private]')
+      expect(() => assertCleanZeroLeak(text, source)).toThrow(/Private text/)
+      expect(() => checkHTML(`<p>${text}</p>`, source)).toThrow(/Private text/)
+    }
+  }
+  expect(() => assertCleanZeroLeak('Linden, pencilindigo', source)).not.toThrow()
+})
+
+test('Latin diacritics fold in both directions without changing public prose or splitting a grapheme', () => {
+  for (const name of ['Inés Álvarez', 'Ines Alvarez', 'Ine\u0301s A\u0301lvarez']) {
+    for (const text of ['Inés Álvarez', 'Ines Alvarez', 'INE\u0301S A\u0301LVAREZ', 'Inés Álvaréz\u0331']) {
+      const source = { title: `🍂 Málaga “${text}” café`, people: [{ id: 'a', name, living: true }] }
+      expect(redact(source).title).toBe('🍂 Málaga “[private]” café')
+      expect(() => assertCleanZeroLeak(source.title, source)).toThrow(/Private text/)
+      expect(() => checkHTML(`<p>${source.title}</p>`, source)).toThrow(/Private text/)
+    }
+  }
+})
+
 test('surname and punctuation equivalence works in both directions', () => {
   for (const [a, b] of [['Yıldız', 'YILDIZ'], ['İpek', 'ipek'], ['Strauß', 'STRAUSS'], ['STRAẞE', 'Strasse'],
     ['O´Connor', 'O`Connor'], ['Robert “Bob” Lee', 'Robert "Bob" Lee'], ['Anne\u2013Marie', 'Anne-Marie']]) {
@@ -218,11 +242,11 @@ test('default ignorables, single unspaced characters and marker-separated fragme
 
 test('short clitic names and unspaced scripts respect combining-mark boundaries', () => {
   const source = { people: [], privateTerms: ['דוד', 'גד', 'عمر', 'علي', 'عز', 'ລາ', 'កខ', 'ကခ', 'ཀཁ', 'Bo'] }
-  for (const title of ['לדוד', 'וגד', 'وعمر', 'بعلي', 'فعز', 'ກລາກ', 'ចកខច', 'ဂကခဂ', 'གཀཁག']) {
+  for (const title of ['לדוד', 'וגד', 'وعمر', 'بعلي', 'فعز', 'ກລາກ', 'ចកខច', 'ဂကခဂ', 'གཀཁག', 'Bo\u0331']) {
     expect(redact({ ...source, title }).title).toContain('[private]')
     expect(() => assertCleanZeroLeak(title, source)).toThrow(/Private text/)
   }
-  for (const title of ['aלדוד', 'xوعمر', 'Bo\u0331', '\u0331Bo', 'Boat']) {
+  for (const title of ['aלדוד', 'xوعمر', 'Bo\u0331t', '\u0331Bo', 'Boat', 'גד\u05b0', 'عز\u064e']) {
     expect(redact({ ...source, title }).title).toBe(title)
     expect(() => assertCleanZeroLeak(title, source)).not.toThrow()
   }
@@ -301,6 +325,26 @@ test('block boundaries expose short protected names while inline elements stay j
     '<blockquote>Log</blockquote>Z<code>o</code><sub>e</sub><aside>End</aside>'
   ]) expect(() => checkHTML(markup, source)).toThrow(/Private text/)
   expect(() => checkHTML('<p>Log<span>Z<b>oe</b></span>End</p>', source)).not.toThrow()
+})
+
+test('custom stylesheets project simple hiding rules in either order and reject unsupported selectors', () => {
+  const source = { people: [{ id: 'a', name: 'Martin', living: true }] }
+  const prose = '<p>Mar<span class="first dr&#97\x3bft" id="omit"><b>draft</b></span>tin</p>'
+  for (const css of ['.draft { display: none }', '#omit { VISIBILITY : hidden!important }', 'SPAN{display:/**/none}',
+    'p{content:"/*"}.draft{display:none}p{content:"*/"}',
+    String.raw`.dr\61 ft, #other { d\69 splay\3a n\6f ne }`, String.raw`p > b {color:red} #om\69 t {visibility:\68 idden}`]) {
+    const style = `<style>${css}</style>`
+    for (const html of [style + prose, prose + style, style + '<span class="draft" id="omit">Mar<b>tin</b></span>']) {
+      expect(() => checkHTML(html, source)).toThrow(/Private text/)
+    }
+  }
+  for (const css of ['p > .draft {display:none}', '[id="omit"] {visibility:hidden}', String.raw`.draft, p b {d\69 splay:none}`,
+    '@media screen { .draft {display:none} }', '.draft {display:none', 'display:none', '.draft:hover{visibility:hidden}']) {
+    expect(() => checkHTML(`<style>${css}</style>`, source)).toThrow(/hiding selector/)
+  }
+  for (const css of ['.other{display:none}', '.draft {display:inline}', 'p > .draft{visibility:visible}', '/* .draft {display:none} */']) {
+    expect(() => checkHTML(`${prose}<style>${css}</style>`, source)).not.toThrow()
+  }
 })
 
 test('both complete and hidden-free HTML projections expose private names', () => {
@@ -684,6 +728,15 @@ test('GEDCOM requires a real calendar date or one unambiguous declaration of dea
   expect(person('DEAT Y').living).toBe(false)
   expect(person('DEAT\n2 DATE 29 FEB 2000').died).toBe(2000)
   expect(person('DEAT\n2 DATE 31 DEC 0099').died).toBe(99)
+})
+
+test('GEDCOM nickname lists protect each alias without splitting repeated NAME records', () => {
+  const source = fromGedcom('0 HEAD\n1 GEDC\n2 VERS 5.5.1\n0 @I@ INDI\n1 NAME Sample /Person/\n2 NICK Birdie,Bluebird,  Pippin , ,\n1 NAME Other, /Name/\n0 TRLR\n')
+  expect(source.people[0].aliases).toEqual(['Birdie', 'Bluebird', 'Pippin', 'Other, Name'])
+  for (const title of source.people[0].aliases) {
+    expect(redact({ ...source, title }).title).toBe('[private]')
+    expect(() => assertCleanZeroLeak(title, source)).toThrow(/Private text/)
+  }
 })
 
 test('GEDCOM preserves privacy notices, aliases, repeated sex and all parent-family assignments', () => {

@@ -114,7 +114,8 @@ func TestImportAndStatus(t *testing.T) {
 
 func TestRestrictedDomainsOnLoginAndImport(t *testing.T) {
 	t.Chdir(t.TempDir())
-	for _, host := range []string{"www.FamilySearch.org", "ancestry.co.uk", "search.gedmatch.ca", "myheritage.es", "23andme.org", "familytreedna.com.au"} {
+	for _, host := range []string{"www.FamilySearch.org", "ancestry.co.uk", "search.gedmatch.ca", "myheritage.es", "23andme.org", "familytreedna.com.au",
+		"www.AncestryLibrary.com", "search.ancestryinstitution.co.uk", "geni.com", "www.GENI.com"} {
 		if _, err := siteURL("https://" + host); err == nil {
 			t.Fatal("allowed a restricted host", host)
 		}

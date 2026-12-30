@@ -1,7 +1,7 @@
 import { join } from 'node:path'
-import { css, decimal, en, escape, load, options, render, script } from '../lib/archive.mjs'
-import { stageBuild } from '../lib/output.mjs'
-import { checkHTML } from '../gates/redact.mjs'
+import { css, decimal, en, escape, load, options, read, render, script } from '../lib/archive.mjs'
+import { stagePublication } from '../swarm/verify-wave.mjs'
+import { atlasProjection, checkHTML } from '../gates/redact.mjs'
 
 const street = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer'
 
@@ -39,22 +39,30 @@ function vector(places) {
 }
 
 export function buildAtlas(config, loaded) {
-  return stageBuild(config.out, stage => writeAtlas(config, stage, loaded ?? load(config)))
+  return stagePublication(config, stage => writeAtlas(config, stage, loaded ?? load(config)))
 }
 
 async function writeAtlas(config, stage, { archive, source }) {
   const { places } = archive
   const scene = archive.plates.find(p => p.role === 'scene')
-  const html = render('atlas/atlas.html', {
+  const layout = read('atlas/atlas.html')
+  const stop = places.length ? read('atlas/stop.html') : ''
+  const fields = {
     Theme: config.theme, CSS: css('atlas/atlas.css'), Title: escape(en(archive.title)), Route: vector(places), Street: street,
-    Photo: scene ? render('book/photo.html', { Image: escape(scene.src), Caption: escape(en(scene.caption)) }) : '',
+    Photo: scene ? render('book/photo.html', { Image: escape(scene.src), Caption: escape(en(scene.caption)) }) : ''
+  }
+  const page = (template, stopTemplate) => render('atlas/atlas.html', {
+    ...fields,
     Stops: places.map((place, i) => render('atlas/stop.html', {
       Number: String(i + 1).padStart(2, '0'), Day: place.day ?? 1, Region: escape(place.region ?? ''),
       Name: escape(en(place.name)), Lat: decimal(place.lat), Lon: decimal(place.lon), Note: escape(en(place.note)), Tile: tile(place)
-    })).join('')
-  })
+    }, stopTemplate)).join('')
+  }, template)
+  const html = page(layout, stop)
   const js = script(source, 'site/vendor/land.js') + '\n' + script(source, 'atlas/atlas.js') + '\n'
-  checkHTML(html, source, undefined, archive.plates)
+  const projected = atlasProjection('atlas/atlas.html', layout)
+  const audit = projected === layout ? html : page(projected, atlasProjection('atlas/stop.html', stop))
+  checkHTML(audit, source, undefined, archive.plates)
   await Bun.write(join(stage, 'atlas.html'), html)
   await Bun.write(join(stage, 'atlas.js'), js)
 }

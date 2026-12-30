@@ -266,9 +266,17 @@ func ImportGEDCOM(data []byte) ([]byte, error) {
 				name := strings.TrimSpace(strings.ReplaceAll(value, "/", ""))
 				if tag == "NAME" && p["name"] == nil {
 					p["name"] = name
-				} else if name != "" {
-					aliases, _ := p["aliases"].([]string)
-					p["aliases"] = append(aliases, name)
+				} else {
+					names := []string{name}
+					if tag == "NICK" {
+						names = strings.Split(name, ",")
+					}
+					for _, alias := range names {
+						if alias = strings.TrimSpace(alias); alias != "" {
+							aliases, _ := p["aliases"].([]string)
+							p["aliases"] = append(aliases, alias)
+						}
+					}
 				}
 			}
 			if level == "1" {

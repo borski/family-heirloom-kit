@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import vendor from '../lib/vendor.json'
 
 // Unknown life status stays private. Relationships use fresh keys, never source IDs.
@@ -9,12 +10,30 @@ const unspaced = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script
 // Fold spacing acute and double prime before NFKC splits them.
 const normalize = value => value.replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, '')
   .replaceAll('´', "'").replaceAll('″', '"').normalize('NFKC')
-const equivalents = new Map()
-for (const group of ["'’‘ʼ′`´ʻʽ‛׳ꞌ", '"“”„‟″״«»', '-‐‑‒\u2013\u2014―−']) {
-  for (const c of group) equivalents.set(c, `[${group}]`)
+// Keep punctuation and accents in the published prose. Only the matching
+// copy folds them, with offsets back into the original UTF-16 string.
+function foldMatch(text, offsets) {
+  text = text.replaceAll('`', "'")
+  if (!/[^\x00-\x7f]/.test(text)) return text
+  let folded = ''
+  let index = 0
+  let latin = false
+  for (const c of text) {
+    if (!(latin && /\p{M}/u.test(c))) {
+      if (offsets) offsets[folded.length] = index
+      latin = /\p{Script=Latin}/u.test(c)
+      if (c.charCodeAt(0) < 128) folded += c
+      else if ("’‘ʼ′´ʻʽ‛׳ꞌ".includes(c)) folded += "'"
+      else if ('“”„‟″״«»'.includes(c)) folded += '"'
+      else if ('‐‑‒\u2013\u2014―−'.includes(c)) folded += '-'
+      else if (c === 'ı') folded += 'i'
+      else folded += latin ? c.normalize('NFD').replace(/\p{M}/gu, '') : c
+    }
+    index += c.length
+  }
+  if (offsets) offsets[folded.length] = text.length
+  return folded
 }
-for (const c of 'iIİı') equivalents.set(c, '[iIİı]\u0307?')
-for (const s of ['ss', 'SS', 'Ss', 'sS', 'ß', 'ẞ']) equivalents.set(s, '(?:ss|ß)')
 export const hasText = value => /[^\s\u0085]/u.test(normalize(value))
 const marker = '[private]'
 const dataURL = /d[ \t\r\n\f]*a[ \t\r\n\f]*t[ \t\r\n\f]*a[ \t\r\n\f]*:/i
@@ -32,6 +51,10 @@ const viewerID = id => typeof id === 'string' && /^p[1-9]\d*$/.test(id)
 const anonymousLinks = ids => Array.isArray(ids) && ids.every(viewerID)
 const styles = new Set(Object.entries(vendor).filter(([key]) => key.startsWith('style:')).map(([, hash]) => hash))
 const stockStyle = css => styles.has(createHash('sha256').update(css).digest('hex'))
+const hiddenStyle = /display\s*:\s*none|visibility\s*:\s*hidden/i
+const cssToken = /\/\*.*?\*\/|"(?:\\.|[^"\\\n\r\f])*"|'(?:\\.|[^'\\\n\r\f])*'|\\./gs
+// A literal "/*" in generated content must not swallow a later rule.
+const visibilityCSS = css => decodeCSS(css.replace(cssToken, token => token[0] === '/' ? '' : token[0] === '\\' ? token : '""'))
 
 export function approvedItems(source, items) {
   const eligible = eligibleIds(source)
@@ -64,11 +87,11 @@ function forbidden(source) {
   }
   return [...terms].filter(Boolean).map(term => {
     if (Buffer.byteLength(term) > 16 * 1024) throw new Error('Private term too long, shorten it before publication')
-    term = term.replace(/[iIİı]\u0307/gu, 'i')
+    term = foldMatch(term)
     const size = [...term].length
     const short = size <= 3 && !unspaced.test(term)
     const pattern = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-      .replace(/[sS]{2}|./gu, c => equivalents.get(c) ?? c).replace(/[\s\u0085]+/g, '[\\s\\u0085]*')
+      .replace(/[sS]{2}|[ßẞ]/gu, '(?:ss|ß)').replace(/[\s\u0085]+/g, '[\\s\\u0085]*')
     const letter = '[\\p{L}\\p{N}\\p{M}]'
     let left = `(?<!${letter})`
     if (short && size >= 2) {
@@ -83,8 +106,13 @@ function forbidden(source) {
 
 function cleanPart(text, rules) {
   const spans = []
+  const offsets = []
+  const folded = foldMatch(text, offsets)
   for (const rule of rules) {
-    for (const match of text.matchAll(rule)) spans.push([match.index, match.index + match[1].length])
+    for (const match of folded.matchAll(rule)) {
+      const end = match.index + match[1].length
+      spans.push([offsets[match.index] ?? match.index, offsets[end] ?? end])
+    }
   }
   let result = ''
   let end = 0
@@ -100,7 +128,10 @@ export function assertCleanZeroLeak(output, source, approved = new Set(), full =
   function check(value, person = false) {
     if (typeof value === 'string') {
       if (typeof output === 'object' && imageURL.test(stripURLWhitespace(value))) throw new Error('Unapproved inline image')
-      if (normalize(value).split(marker).some(part => rules.some(rule => part.search(rule) !== -1))) {
+      if (normalize(value).split(marker).some(part => {
+        const folded = foldMatch(part)
+        return rules.some(rule => folded.search(rule) !== -1)
+      })) {
         throw new Error('Private text found. Publication stopped.')
       }
     } else if (value && typeof value === 'object') {
@@ -224,12 +255,77 @@ function checkCSS(css, source, approved) {
   const decoded = decodeCSS(css)
   const text = withoutPixels(decoded, approved, dataURL)
   if (!stockStyle(css)) assertCleanZeroLeak(text, source)
-  return decoded
+}
+
+// Only reviewed literals are structural. Do this on the exact template
+// bytes before substituting any archive fields, never on the finished HTML.
+export function atlasProjection(path, template) {
+  if (!['atlas/atlas.html', 'atlas/stop.html'].includes(path) ||
+      createHash('sha256').update(template).digest('hex') !== vendor[path]) return template
+  return template.replace('A field atlas', 'A _ atlas').replace('Field notes', '_ notes')
+    .replace('China (Hong Kong)', 'China (_ _)').replace('id="day"', 'id="_"').replace('Driving day', 'Driving _')
+    .replace('class="day folio">Day ', 'class="_ folio">_ ')
+}
+
+// A custom theme may share its style block with reviewed layout rules.
+// These components are exempt only from selector parsing, not leak checks.
+let layouts
+function addSelectors(selectors, css) {
+  if (stockStyle(css)) return
+  layouts ??= ['themes/base.css', 'site/viewer.css', 'atlas/atlas.css', 'book/print.css'].flatMap(path => {
+    const bytes = readFileSync(new URL(`../${path}`, import.meta.url))
+    return createHash('sha256').update(bytes).digest('hex') === vendor[path] ? [bytes.toString('utf8')] : []
+  })
+  for (const layout of layouts) css = css.replaceAll(layout, '\n')
+  css = visibilityCSS(css)
+  if (!hiddenStyle.test(css)) return
+  const invalid = new Error('Unsupported CSS hiding selector')
+  let start = 0
+  let depth = 0
+  let selector = ''
+  for (const { index, 0: brace } of css.matchAll(/[{}]/g)) {
+    const part = css.slice(start, index)
+    start = index + 1
+    if (hiddenStyle.test(part)) {
+      if (brace !== '}' || depth !== 1) throw invalid
+      for (const entry of selector.split(',')) {
+        const item = entry.replace(/^[ \t\r\n\f]+|[ \t\r\n\f]+$/g, '')
+        if (!/^[.#]?[-_\p{L}][-\p{L}\p{M}\p{N}_]*$/u.test(item)) throw invalid
+        selectors.add(/^[.#]/.test(item) ? item : item.toLowerCase())
+      }
+    }
+    if (brace === '{') {
+      if (!depth) selector = part
+      depth++
+    } else if (--depth < 0) throw invalid
+  }
+  if (depth || hiddenStyle.test(css.slice(start))) throw invalid
+}
+
+// Collect rules before projecting text. A style block can follow its target.
+function hiddenSelectors(html, source, approved) {
+  const selectors = new Set()
+  let css = ''
+  let foreign = false
+  new HTMLRewriter().on('style', {
+    element(tag) { foreign = tag.namespaceURI !== 'http://www.w3.org/1999/xhtml' },
+    text(chunk) {
+      css += chunk.text
+      if (chunk.lastInTextNode) {
+        if (foreign) css = decodeEntities(css)
+        checkCSS(css, source, approved)
+        addSelectors(selectors, css)
+        css = ''
+      }
+    }
+  }).transform(html)
+  return selectors
 }
 
 export function checkHTML(html, source, expected, plates = [], full = false) {
   const approved = new Set(plates.map(p => p.src).filter(Boolean))
   if (expected !== undefined) html = viewerIsland(html, expected, source, approved, full)
+  const selectors = hiddenSelectors(html, source, approved)
   // Inspect values, not structural names such as li and lang. Keep raw
   // spellings too, including comments and script literals.
   const fragments = []
@@ -241,10 +337,8 @@ export function checkHTML(html, source, expected, plates = [], full = false) {
   }
   let rawText = ''
   let body = ''
-  let foreignStyle = false
   const finishRaw = () => {
-    if (rawText === 'style') checkCSS(foreignStyle ? decodeEntities(body) : body, source, approved)
-    else fragments.push(body)
+    if (rawText !== 'style') fragments.push(body)
     body = rawText = ''
   }
   let pending = ''
@@ -260,17 +354,19 @@ export function checkHTML(html, source, expected, plates = [], full = false) {
     element(tag) {
       let block = !inline.has(tag.tagName)
       const raw = tag.tagName === 'script' || tag.tagName === 'style'
-      let hide = raw || tag.tagName === 'template' || tag.hasAttribute('hidden')
+      let hide = raw || tag.tagName === 'template' || tag.hasAttribute('hidden') || selectors.has(tag.tagName)
       for (const [key, value] of tag.attributes) {
         if (key === 'srcdoc') throw new Error('srcdoc is not allowed')
         const decoded = inspect(value)
+        if (key === 'id' && selectors.has('#' + decoded)) hide = true
+        if (key === 'class' && decoded.split(/[ \t\r\n\f]+/).some(name => selectors.has('.' + name))) hide = true
         if (key === 'type' && tag.tagName === 'input' && decoded.trim().toLowerCase() === 'hidden') {
           block = false
           hide = true
         }
         if (cssAttribute(key)) {
-          const css = checkCSS(decoded, source, approved).replace(/\/\*[\s\S]*?\*\//g, '')
-          if (key === 'style' && /display\s*:\s*none|visibility\s*:\s*hidden/i.test(css)) hide = true
+          checkCSS(decoded, source, approved)
+          if (key === 'style' && hiddenStyle.test(visibilityCSS(decoded))) hide = true
         }
         if (urlAttributes.has(key) && dataURL.test(decoded) && !approved.has(decoded)) throw new Error('Unapproved inline image')
       }
@@ -282,10 +378,7 @@ export function checkHTML(html, source, expected, plates = [], full = false) {
       boundary()
       if (!tag.canHaveContent) return
       if (hide) hidden++
-      if (raw) {
-        rawText = tag.tagName
-        foreignStyle = tag.namespaceURI !== 'http://www.w3.org/1999/xhtml'
-      }
+      if (raw) rawText = tag.tagName
       if (block || hide) tag.onEndTag(() => {
         boundary()
         if (hide) hidden--

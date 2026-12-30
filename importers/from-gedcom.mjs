@@ -46,7 +46,11 @@ export function fromGedcom(text) {
       if ((level === '1' && tag === 'NAME') || (level === '2' && tag === 'NICK' && event === 'NAME')) {
         const name = value.replaceAll('/', '').trim()
         if (tag === 'NAME' && current.name === undefined) current.name = name
-        else if (name) (current.aliases ??= []).push(name)
+        else {
+          for (const alias of tag === 'NICK' ? name.split(',') : [name]) {
+            if (alias.trim()) (current.aliases ??= []).push(alias.trim())
+          }
+        }
       }
       if (level === '1' && tag === 'SEX') current.sex = ['M', 'F'].includes(value) ? value : 'U'
       if (level === '1' && tag === 'DEAT') {

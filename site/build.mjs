@@ -5,7 +5,7 @@ import { exportGedcom } from '../gates/gedcom.mjs'
 import { checkProse } from '../gates/prose-hygiene.mjs'
 import { checkHTML, fullPeople } from '../gates/redact.mjs'
 import { css, en, escape, load, options, render, script } from '../lib/archive.mjs'
-import { stageBuild } from '../lib/output.mjs'
+import { stagePublication } from '../swarm/verify-wave.mjs'
 
 // Use the same public fields, language objects and omissions as Go's
 // Archive.Viewer. This keeps both builders verifiable by the standalone CLI.
@@ -28,7 +28,7 @@ function viewerJSON({ title, plates, places, chapters }, people) {
 }
 
 export function build(config) {
-  return stageBuild(config.out, stage => writeSite(config, stage))
+  return stagePublication(config, stage => writeSite(config, stage))
 }
 
 async function writeSite(config, stage) {

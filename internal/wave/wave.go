@@ -56,32 +56,44 @@ func destination(s string) string {
 	return s
 }
 
-// A data URL can contain a comma. Its first whitespace ends the URL,
-// not the comma between its media type and payload.
+// WHATWG srcset splitting loop and descriptor tokenizer. Check every URL
+// even when the browser might discard an invalid descriptor.
 func candidates(s string) []string {
+	const space = " \t\r\n\f"
 	var urls []string
-	for s = strings.TrimLeft(s, ", \t\r\n\f"); s != ""; s = strings.TrimLeft(s, ", \t\r\n\f") {
-		delimiters := ", \t\r\n\f"
-		if len(s) >= 5 && strings.EqualFold(s[:5], "data:") {
-			delimiters = delimiters[1:]
+	for {
+		s = strings.TrimLeft(s, ","+space)
+		if s == "" {
+			return urls
 		}
-		end := strings.IndexAny(s, delimiters)
+		end := strings.IndexAny(s, space)
 		if end < 0 {
-			return append(urls, s)
+			end = len(s)
 		}
 		url := s[:end]
-		urls = append(urls, url)
+		urls = append(urls, strings.TrimRight(url, ","))
 		s = s[end:]
-		if !strings.HasSuffix(url, ",") {
-			_, s, _ = strings.Cut(s, ",")
+		if strings.HasSuffix(url, ",") {
+			continue
+		}
+		parens := false
+		for len(s) > 0 {
+			c := s[0]
+			s = s[1:]
+			if c == ',' && !parens {
+				break
+			}
+			if c == '(' || c == ')' {
+				parens = c == '('
+			}
 		}
 	}
-	return urls
 }
 
 func links(name string, data []byte, paths map[string]bool) error {
 	// Unwrap nested list and quote markers, including continuation lines.
-	text := containers.ReplaceAllString(string(data), "")
+	text := strings.ReplaceAll(strings.ReplaceAll(string(data), "\r\n", "\n"), "\r", "\n")
+	text = containers.ReplaceAllString(text, "")
 	var urls []string
 	for _, m := range markdown.FindAllStringIndex(text, -1) {
 		urls = append(urls, destination(text[m[1]:]))
@@ -114,7 +126,11 @@ func links(name string, data []byte, paths map[string]bool) error {
 			value := strings.TrimSpace(attr.Val)
 			switch attr.Key {
 			case "srcset":
-				urls = append(urls, candidates(value)...)
+				urls = append(urls, candidates(attr.Val)...)
+			case "imagesrcset":
+				if tag.Data == "link" {
+					urls = append(urls, candidates(attr.Val)...)
+				}
 			case "data":
 				if tag.Data == "object" {
 					urls = append(urls, value)

@@ -17,4 +17,5 @@ if (location.hash === '#audit') window.addEventListener('load', async () => {
     i.naturalWidth * 96 >= i.clientWidth * 150 && i.naturalHeight * 96 >= i.clientHeight * 150)) {
     document.body.dataset.checked = sheets.length
   }
+  document.body.replaceChildren()
 })

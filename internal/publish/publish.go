@@ -60,6 +60,11 @@ func existing(out string) ([]string, error) {
 	return names, nil
 }
 
+func installStripped(name string, original, clean []byte) error {
+	digest := sha256.Sum256(original)
+	return safeio.Install(name, clean, &digest)
+}
+
 func images(a archive.Archive, dir string, verify, strip bool) ([]string, error) {
 	src := make([]string, len(a.Plates))
 	var issues []error
@@ -80,7 +85,7 @@ func images(a archive.Archive, dir string, verify, strip bool) ([]string, error)
 				issues = append(issues, fmt.Errorf("%s: metadata or trailing bytes, use --strip on approved copies", a.PlateFile(i)))
 				continue
 			}
-			if err := safeio.Replace(name, clean); err != nil {
+			if err := installStripped(name, b, clean); err != nil {
 				issues = append(issues, fmt.Errorf("%s: %w", a.PlateFile(i), err))
 				continue
 			}
@@ -100,7 +105,10 @@ var tagAttribute = regexp.MustCompile(`[\s/]([^\s"'<>/=]+)(?:\s*=\s*("[^"]*"|'[^
 var ambiguousEntity = regexp.MustCompile(`&&[a-zA-Z][a-zA-Z0-9]*\x3b`)
 var cssEscape = regexp.MustCompile(`\\(?:[0-9a-fA-F]{1,6}(?:\r\n|[\t\r\n\f ])?|\r\n?|[\n\f]|.)`)
 var cssComment = regexp.MustCompile(`(?s)/\*.*?\*/`)
+var cssToken = regexp.MustCompile(`(?s)/\*.*?\*/|"(?:\\.|[^"\\\n\r\f])*"|'(?:\\.|[^'\\\n\r\f])*'|\\.`)
 var hiddenStyle = regexp.MustCompile(`(?i)display\s*:\s*none|visibility\s*:\s*hidden`)
+var simpleSelector = regexp.MustCompile(`^[.#]?[-_\p{L}][-\p{L}\p{M}\p{N}_]*$`)
+var classSpace = regexp.MustCompile(`[ \t\r\n\f]+`)
 
 func decodeCSS(text string) string {
 	return cssEscape.ReplaceAllStringFunc(text, func(escape string) string {
@@ -127,6 +135,91 @@ func checkCSS(a archive.Archive, text string, approved map[string]bool) error {
 		return nil
 	}
 	return a.Check(string(compact))
+}
+
+// A custom theme can share a style block with reviewed layout rules. Omit
+// those exact components only from selector parsing, not the leak scan.
+var layoutStyles = func() []string {
+	var styles []string
+	for _, name := range []string{"themes/base.css", "site/viewer.css", "atlas/atlas.css", "book/print.css"} {
+		data, err := kit.Defaults.ReadFile(name)
+		if err == nil && fmt.Sprintf("%x", sha256.Sum256(data)) == vendorDigests[name] {
+			styles = append(styles, string(data))
+		}
+	}
+	return styles
+}()
+
+type hiddenSelectors map[string]bool
+
+// Read comments and quoted strings as tokens before decoding escapes. A
+// literal "/*" in generated content must not swallow a later hiding rule.
+func visibilityCSS(css string) string {
+	return decodeCSS(cssToken.ReplaceAllStringFunc(css, func(token string) string {
+		switch token[0] {
+		case '/':
+			return ""
+		case '\\':
+			return token
+		default:
+			return `""`
+		}
+	}))
+}
+
+// Only simple selectors can safely be projected without a CSS engine.
+// Fail closed on nested, conditional or otherwise unparsed hiding rules.
+func (selectors hiddenSelectors) add(css string) error {
+	if stockStyle([]byte(css)) {
+		return nil
+	}
+	for _, layout := range layoutStyles {
+		css = strings.ReplaceAll(css, layout, "\n")
+	}
+	css = visibilityCSS(css)
+	if !hiddenStyle.MatchString(css) {
+		return nil
+	}
+	invalid := errors.New("unsupported CSS hiding selector")
+	start, depth := 0, 0
+	var selector string
+	for i, c := range css {
+		if c != '{' && c != '}' {
+			continue
+		}
+		part := css[start:i]
+		start = i + 1
+		if hiddenStyle.MatchString(part) {
+			if c != '}' || depth != 1 {
+				return invalid
+			}
+			for item := range strings.SplitSeq(selector, ",") {
+				item = strings.Trim(item, " \t\r\n\f")
+				if !simpleSelector.MatchString(item) {
+					return invalid
+				}
+				if item[0] != '.' && item[0] != '#' {
+					item = strings.ToLower(item)
+				}
+				selectors[item] = true
+			}
+		}
+		if c == '{' {
+			if depth == 0 {
+				selector = part
+			}
+			depth++
+		} else {
+			depth--
+			if depth < 0 {
+				return invalid
+			}
+		}
+	}
+	if depth != 0 || hiddenStyle.MatchString(css[start:]) {
+		return invalid
+	}
+	return nil
 }
 
 // Only the exact stripped plate bytes are exempt from text checks. Inspect
@@ -253,6 +346,25 @@ func checkMarkup(a archive.Archive, data []byte, approved map[string]bool) error
 	if err != nil {
 		return err
 	}
+	// Stylesheets apply to preceding elements too.
+	selectors := hiddenSelectors{}
+	for node := range doc.Descendants() {
+		if node.Type != htmltoken.ElementNode || node.Data != "style" {
+			continue
+		}
+		var css strings.Builder
+		for child := range node.Descendants() {
+			if child.Type == htmltoken.TextNode {
+				css.WriteString(child.Data)
+			}
+		}
+		if err := checkCSS(a, css.String(), approved); err != nil {
+			return err
+		}
+		if err := selectors.add(css.String()); err != nil {
+			return err
+		}
+	}
 	var all, visible textProjection
 	var visit func(*htmltoken.Node, bool) error
 	visit = func(node *htmltoken.Node, hidden bool) error {
@@ -277,17 +389,7 @@ func checkMarkup(a archive.Archive, data []byte, approved map[string]bool) error
 			default:
 				block = true
 			}
-			if node.Data == "style" {
-				var css strings.Builder
-				for child := range node.Descendants() {
-					if child.Type == htmltoken.TextNode {
-						css.WriteString(child.Data)
-					}
-				}
-				if err := checkCSS(a, css.String(), approved); err != nil {
-					return err
-				}
-			}
+			hidden = hidden || selectors[strings.ToLower(node.Data)]
 			for _, attr := range node.Attr {
 				value, err := withoutPixels([]byte(attr.Val), approved)
 				if err != nil {
@@ -297,6 +399,12 @@ func checkMarkup(a archive.Archive, data []byte, approved map[string]bool) error
 					return err
 				}
 				switch strings.ToLower(attr.Key) {
+				case "id":
+					hidden = hidden || selectors["#"+attr.Val]
+				case "class":
+					for _, class := range classSpace.Split(attr.Val, -1) {
+						hidden = hidden || selectors["."+class]
+					}
 				case "hidden":
 					hidden = true
 				case "type":
@@ -309,7 +417,7 @@ func checkMarkup(a archive.Archive, data []byte, approved map[string]bool) error
 					if err := checkCSS(a, attr.Val, approved); err != nil {
 						return err
 					}
-					if attr.Key == "style" && hiddenStyle.MatchString(cssComment.ReplaceAllString(decodeCSS(attr.Val), "")) {
+					if attr.Key == "style" && hiddenStyle.MatchString(visibilityCSS(attr.Val)) {
 						hidden = true
 					}
 				case "src", "href", "xlink:href", "srcset", "poster", "background", "data", "action", "formaction",
@@ -636,7 +744,7 @@ func pageCount(a archive.Archive) int {
 	return count
 }
 
-func (o Options) gates(a archive.Archive, input, out, cmd string, files []string) (archive.Archive, []byte, error) {
+func (o Options) gates(r renderer, a archive.Archive, input, out, cmd string, files []string) (archive.Archive, []byte, error) {
 	verify := cmd == "verify"
 	var src []string
 	var ged []byte
@@ -695,6 +803,13 @@ func (o Options) gates(a archive.Archive, input, out, cmd string, files []string
 			if !strings.HasSuffix(name, ".html") && name != "book.pdf" {
 				continue
 			}
+			// An atlas projection is valid only for the exact rendered edition.
+			if name == "atlas.html" {
+				if err := r.verifyEdition(a, out, []string{name}); err != nil {
+					errs = append(errs, fmt.Errorf("redact: %s: %w", name, err))
+				}
+				continue
+			}
 			data, err := safeio.Read(filepath.Join(out, name))
 			if err == nil && name == "book.pdf" {
 				if err = freshPDF(input, out); err == nil {
@@ -749,21 +864,21 @@ func Run(cmd string, o Options) error {
 	if err != nil {
 		return err
 	}
-	a, ged, err := o.gates(a, input, out, cmd, files)
-	if err != nil {
-		return err
-	}
 	l, err := assets.Open(dir)
 	if err != nil {
 		return err
 	}
 	defer l.Close()
 	r := renderer{Loader: l, theme: o.Theme, voice: o.Voice, templates: map[string]*template.Template{}}
+	a, ged, err := o.gates(r, a, input, out, cmd, files)
+	if err != nil {
+		return err
+	}
 	if cmd == "verify" {
 		if err := r.verifyBinding(data, out, files); err != nil {
 			return err
 		}
-		return r.verifyEdition(a, out, files)
+		return r.verifyEdition(a, out, slices.DeleteFunc(files, func(name string) bool { return name == "atlas.html" }))
 	}
 	stage, err := os.MkdirTemp(dir, ".checks-build-*")
 	if err != nil {
@@ -810,7 +925,8 @@ func Run(cmd string, o Options) error {
 		if err != nil {
 			return err
 		}
-		if err := write("atlas.html", []byte(atlas)); err != nil {
+		// atlas already audited the same fields in their rendered context.
+		if err := os.WriteFile(filepath.Join(stage, "atlas.html"), []byte(atlas), 0600); err != nil {
 			return err
 		}
 	}

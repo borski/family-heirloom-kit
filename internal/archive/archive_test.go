@@ -143,6 +143,35 @@ func TestPrivacyPunctuationClasses(t *testing.T) {
 	}
 }
 
+func TestShortNamePunctuationBoundaries(t *testing.T) {
+	a, err := Read([]byte(`{"title":"Liʼs notebook","people":[{"id":"a","name":"Li","living":true}]}`))
+	if err != nil || a.Title.EN != "[private]ʼs notebook" {
+		t.Fatal("missed modifier apostrophe", a.Title.EN, err)
+	}
+	for _, c := range "'’‘ʼ′`´ʻʽ‛׳ꞌ\"“”„‟″״«»-‐‑‒\u2013\u2014―−" {
+		for _, s := range []string{"Li" + string(c) + "s", "a" + string(c) + "Li"} {
+			if !strings.Contains(a.clean(s), marker) || a.Check(s) == nil {
+				t.Fatal("missed short name", s)
+			}
+		}
+	}
+	if a.Check("Linden, pencilindigo") != nil {
+		t.Fatal("crossed a genuine word boundary")
+	}
+}
+
+func TestLatinDiacriticsOnlyFoldForMatching(t *testing.T) {
+	for _, term := range []string{"Inés Álvarez", "Ines Alvarez", "Ine\u0301s A\u0301lvarez"} {
+		for _, spelling := range []string{"Inés Álvarez", "Ines Alvarez", "INE\u0301S A\u0301LVAREZ", "Inés Álvaréz\u0331"} {
+			text := "🍂 Málaga “" + spelling + "” café"
+			a, err := Read([]byte(`{"title":"` + text + `","people":[{"id":"a","name":"` + term + `","living":true}]}`))
+			if err != nil || a.Title.EN != "🍂 Málaga “[private]” café" || a.Check(text) == nil || a.Verify() != nil {
+				t.Fatal("missed spelling or changed surrounding text", term, spelling, err)
+			}
+		}
+	}
+}
+
 func TestSurnameEquivalenceInBothDirections(t *testing.T) {
 	for _, pair := range [][2]string{
 		{"Yıldız", "YILDIZ"}, {"İpek", "ipek"}, {"Strauß", "STRAUSS"}, {"STRAẞE", "Strasse"},
@@ -287,12 +316,12 @@ func TestInvisibleSeparatorsAndShortNames(t *testing.T) {
 			t.Errorf("missed separator %q", separator)
 		}
 	}
-	for _, text := range []string{"In\u200dside", "Inside", "לדוד", "וגד", "وعمر", "بعلي", "فعز", "ກລາກ", "ចកខច", "ဂကခဂ", "གཀཁག"} {
+	for _, text := range []string{"In\u200dside", "Inside", "לדוד", "וגד", "وعمر", "بعلي", "فعز", "ກລາກ", "ចកខច", "ဂကခဂ", "གཀཁག", "Bo\u0331"} {
 		if !strings.Contains(a.clean(text), marker) || a.Check(text) == nil {
 			t.Errorf("missed private term in %q", text)
 		}
 	}
-	for _, text := range []string{"aלדוד", "xوعمر", "Bo\u0331", "\u0331Bo", "Boat"} {
+	for _, text := range []string{"aלדוד", "xوعمر", "Bo\u0331t", "\u0331Bo", "Boat", "גד\u05b0", "عز\u064e"} {
 		if a.clean(text) != text || a.Check(text) != nil {
 			t.Errorf("ignored a word boundary in %q", text)
 		}
@@ -626,6 +655,31 @@ func TestImportDeathEvidence(t *testing.T) {
 		a, err := Read(data)
 		if err != nil || a.People[0].Living != tc.living || tc.living && bytes.Contains(data, []byte(`"died"`)) {
 			t.Error("incorrect death evidence", tc.event, err)
+		}
+	}
+}
+
+func TestNicknameListProtectsEachAlias(t *testing.T) {
+	const input = "0 HEAD\n1 GEDC\n2 VERS 5.5.1\n0 @I@ INDI\n1 NAME Sample /Person/\n2 NICK Birdie,Bluebird,  Pippin , ,\n1 NAME Other, /Name/\n0 TRLR\n"
+	data, err := ImportGEDCOM([]byte(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := Read(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := validate(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := list(list(source["people"])[0].(object)["aliases"])
+	if len(names) != 4 {
+		t.Fatal("wrong alias count", names)
+	}
+	for i, name := range []string{"Birdie", "Bluebird", "Pippin", "Other, Name"} {
+		if names[i] != name || a.Check(name) == nil || a.clean(name) != marker {
+			t.Fatal("missing private alias", name)
 		}
 	}
 }
