@@ -1,7 +1,7 @@
 package archive
 
 import (
-	"cmp"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"regexp"
@@ -88,7 +88,16 @@ func hidden(p object) bool {
 	return p["living"] != false || p["private"] == true
 }
 
-func filters(source object) []filter {
+func publicSubjects(item object, eligible map[string]bool) bool {
+	for _, id := range list(item["subjects"]) {
+		if !eligible[id.(string)] {
+			return false
+		}
+	}
+	return true
+}
+
+func filters(source object, eligible map[string]bool) []filter {
 	terms := map[string]bool{}
 	var walk func(any, bool)
 	walk = func(value any, private bool) {
@@ -102,7 +111,7 @@ func filters(source object) []filter {
 				walk(item, private)
 			}
 		case object:
-			private = private || v["private"] == true || v["living"] == true
+			private = private || v["private"] == true || v["living"] == true || !publicSubjects(v, eligible)
 			for k, item := range v {
 				// Schema-validated references and enums aren't strings from the
 				// private narrative. A reference to "a" must not erase every article.
@@ -125,56 +134,81 @@ func filters(source object) []filter {
 	}
 	for _, v := range list(source["people"]) {
 		p := v.(object)
-		if born := year(p["born"]); hidden(p) && born != 0 && !publicYears[born] {
-			terms[strconv.Itoa(born)] = true
+		for _, n := range []int{year(p["born"]), year(p["died"])} {
+			if hidden(p) && n != 0 && !publicYears[n] {
+				terms[strconv.Itoa(n)] = true
+			}
 		}
 	}
-	var ordered []string
-	for term := range terms {
-		if term != "" && term != "Living" {
-			ordered = append(ordered, term)
-		}
-	}
-	slices.SortFunc(ordered, func(x, y string) int {
-		return cmp.Or(cmp.Compare(len(y), len(x)), strings.Compare(x, y))
-	})
 	var rules []filter
-	for _, term := range ordered {
+	for term := range terms {
+		if term == "" || term == "Living" {
+			continue
+		}
+		n := utf8.RuneCountInString(term)
+		short := n <= 3 && (n < 2 || !unspaced.MatchString(term))
 		parts := strings.Fields(term)
 		for i := range parts {
 			parts[i] = regexp.QuoteMeta(parts[i])
 		}
-		rules = append(rules, filter{regexp.MustCompile(`(?i)` + strings.Join(parts, `[\s\p{Z}]+`)), utf8.RuneCountInString(term) <= 3})
+		rules = append(rules, filter{regexp.MustCompile(`(?i)` + strings.Join(parts, `[\s\p{Z}]+`)), short})
 	}
 	return rules
 }
 
+var unspaced = regexp.MustCompile(`[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}\p{Thai}]`)
+
 func word(c rune) bool { return unicode.IsLetter(c) || unicode.IsNumber(c) }
+
+const marker = "[private]"
 
 func (a Archive) clean(value any) string {
 	s, _ := value.(string)
-	s = norm.NFKC.String(s)
-	for _, f := range a.filters {
-		if !f.short {
-			s = f.re.ReplaceAllString(s, "[private]")
-			continue
-		}
-		var buf strings.Builder
-		last := 0
-		for _, loc := range f.re.FindAllStringIndex(s, -1) {
-			before, _ := utf8.DecodeLastRuneInString(s[:loc[0]])
-			after, _ := utf8.DecodeRuneInString(s[loc[1]:])
-			if word(before) || word(after) {
-				continue
-			}
-			buf.WriteString(s[last:loc[0]])
-			buf.WriteString("[private]")
-			last = loc[1]
-		}
-		buf.WriteString(s[last:])
-		s = buf.String()
+	parts := strings.Split(norm.NFKC.String(s), marker)
+	for i, part := range parts {
+		parts[i] = a.cleanPart(part)
 	}
-	return s
+	return strings.Join(parts, marker)
+}
+
+// Match the original text, including intersecting occurrences of the same
+// term. Merge overlaps before writing, never run a rule over a replacement.
+func (a Archive) cleanPart(s string) string {
+	var spans [][2]int
+	for _, f := range a.filters {
+		for offset := 0; offset < len(s); {
+			loc := f.re.FindStringIndex(s[offset:])
+			if loc == nil {
+				break
+			}
+			start, end := offset+loc[0], offset+loc[1]
+			_, size := utf8.DecodeRuneInString(s[start:])
+			offset = start + size
+			if f.short {
+				before, _ := utf8.DecodeLastRuneInString(s[:start])
+				after, _ := utf8.DecodeRuneInString(s[end:])
+				if word(before) || word(after) {
+					continue
+				}
+			}
+			spans = append(spans, [2]int{start, end})
+		}
+	}
+	if len(spans) == 0 {
+		return s
+	}
+	slices.SortFunc(spans, func(x, y [2]int) int { return x[0] - y[0] })
+	var buf strings.Builder
+	last := 0
+	for _, span := range spans {
+		if span[0] >= last {
+			buf.WriteString(s[last:span[0]])
+			buf.WriteString(marker)
+		}
+		last = max(last, span[1])
+	}
+	buf.WriteString(s[last:])
+	return buf.String()
 }
 
 func (a Archive) text(v any) *Text {
@@ -189,15 +223,21 @@ func (a Archive) text(v any) *Text {
 
 func (a Archive) Check(text string) error {
 	text = norm.NFKC.String(text)
-	for _, f := range a.filters {
-		if !f.re.MatchString(text) {
-			continue
-		}
-		if !f.short || a.clean(text) != text {
-			return errors.New("private text found, publication stopped")
-		}
+	if a.clean(text) != text {
+		return errors.New("private text found, publication stopped")
 	}
 	return nil
+}
+
+var viewerKey = regexp.MustCompile(`^(title|people|plates|places|chapters|en|es|id|name|living|sex|parents|spouses|born|died|bio|personal|quote|parentEvidence|source|subjects|role|caption|boxes|src|rect|text|body|lat|lon|note|region|day)$`)
+
+func inlinePlate(src string) bool {
+	prefix, encoded, ok := strings.Cut(src, ",")
+	if !ok || encoded == "" || prefix != "data:image/jpeg\x3bbase64" && prefix != "data:image/png\x3bbase64" {
+		return false
+	}
+	_, err := base64.StdEncoding.DecodeString(encoded)
+	return err == nil
 }
 
 // CheckJSON looks inside escaped strings and keys as well as anonymous
@@ -229,8 +269,20 @@ func (a Archive) CheckJSON(data []byte, full bool) error {
 				if contact.MatchString(key) || key == "private" || key == "aliases" {
 					return errors.New("private field found")
 				}
-				if err := a.Check(key); err != nil {
-					return err
+				if !viewerKey.MatchString(key) {
+					if err := a.Check(key); err != nil {
+						return err
+					}
+				}
+				// Compare image bytes against the approved projection in publish.
+				// A base64 sequence isn't text, even if it resembles a year.
+				if src, ok := child.(string); key == "src" && ok && inlinePlate(src) {
+					continue
+				}
+				if key == "born" || key == "died" {
+					if err := a.Check(strconv.Itoa(year(child))); err != nil {
+						return err
+					}
 				}
 				if err := check(child); err != nil {
 					return err
@@ -255,8 +307,6 @@ func Read(data []byte) (Archive, error) {
 	if err != nil {
 		return Archive{}, err
 	}
-	a := Archive{filters: filters(source), Plates: []Plate{}, Places: []Place{}}
-	a.Title = *a.text(source["title"])
 	ids := map[string]string{}
 	eligible := map[string]bool{}
 	for i, v := range list(source["people"]) {
@@ -265,6 +315,8 @@ func Read(data []byte) (Archive, error) {
 		ids[id] = "p" + strconv.Itoa(i+1)
 		eligible[id] = !hidden(p)
 	}
+	a := Archive{filters: filters(source, eligible), Plates: []Plate{}, Places: []Place{}}
+	a.Title = *a.text(source["title"])
 	for _, v := range list(source["people"]) {
 		p := v.(object)
 		person := Person{ID: ids[p["id"].(string)], Name: "Living", Living: hidden(p), Sex: "U", Parents: []string{}}
@@ -292,22 +344,15 @@ func Read(data []byte) (Archive, error) {
 		a.People = append(a.People, person)
 	}
 	approved := func(item object) bool {
-		if item["approved"] != true || item["private"] == true || item["living"] == true {
-			return false
-		}
-		for _, id := range list(item["subjects"]) {
-			if !eligible[id.(string)] {
-				return false
-			}
-		}
-		return true
+		return item["approved"] == true && item["private"] != true && item["living"] != true && publicSubjects(item, eligible)
 	}
 	for _, value := range list(source["plates"]) {
 		item := value.(object)
 		if !approved(item) {
 			continue
 		}
-		plate := Plate{Role: a.clean(item["role"]), Caption: *a.text(item["caption"]), Boxes: []Box{}}
+		role, _ := item["role"].(string)
+		plate := Plate{Role: role, Caption: *a.text(item["caption"]), Boxes: []Box{}}
 		for _, id := range list(item["subjects"]) {
 			plate.Subjects = append(plate.Subjects, ids[id.(string)])
 		}

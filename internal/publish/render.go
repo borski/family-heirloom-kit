@@ -1,7 +1,9 @@
 package publish
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html/template"
 	"math"
@@ -67,7 +69,19 @@ func (r renderer) viewer(a archive.Archive, full bool) (template.HTML, error) {
 	if err != nil {
 		return "", err
 	}
-	return r.layout("site/index.html", a, fields{"Archive": template.JS(data)}, "site/viewer.css")
+	doc, err := r.layout("site/index.html", a, fields{"Archive": template.JS(data)}, "site/viewer.css")
+	if err != nil {
+		return "", err
+	}
+	// An override must not substitute a hard-coded or obsolete JSON island.
+	payload, _, err := viewerIsland([]byte(doc))
+	if err != nil {
+		return "", err
+	}
+	if !bytes.Equal(payload, data) {
+		return "", errors.New("viewer data differs from the approved edition")
+	}
+	return doc, nil
 }
 
 func date(n int) string {
@@ -79,17 +93,15 @@ func date(n int) string {
 
 func (r renderer) cover(title, edition, period, imprint string, plates []archive.Plate) (template.HTML, error) {
 	var portraits template.HTML
-	n := 0
 	for _, plate := range plates {
-		if plate.Role != "portrait" || n == 2 {
-			continue
-		}
 		photo, err := r.render("book/photo.html", fields{"Image": template.URL(plate.Src), "Caption": plate.Caption.EN})
 		if err != nil {
 			return "", err
 		}
+		if plate.Role != "portrait" {
+			photo = `<span class="cover-plate">` + photo + `</span>`
+		}
 		portraits += photo
-		n++
 	}
 	return r.render("book/cover.html", fields{
 		"Title": title, "Edition": edition, "Period": period, "Imprint": imprint, "Portraits": portraits,
@@ -160,7 +172,13 @@ func (r renderer) book(a archive.Archive) (template.HTML, error) {
 	if start <= end {
 		period = fmt.Sprintf("%d to %d", start, end)
 	}
-	cover, err := r.cover(a.Title.EN, edition, period, "A family history", a.Plates)
+	var portraits []archive.Plate
+	for _, plate := range a.Plates {
+		if plate.Role == "portrait" && len(portraits) < 2 {
+			portraits = append(portraits, plate)
+		}
+	}
+	cover, err := r.cover(a.Title.EN, edition, period, "A family history", portraits)
 	if err != nil {
 		return "", err
 	}
@@ -323,9 +341,10 @@ func (r renderer) route(places []archive.Place) (template.HTML, error) {
 	var markers strings.Builder
 	var points []string
 	for i, p := range places {
-		x := 360 + (p.Lon*cos-(left+right)/2)*scale
-		y := 190 + (-p.Lat-(top+bottom)/2)*scale
-		points = append(points, fmt.Sprintf("%g,%g", x, y))
+		// Keep the SVG stable across Go and JavaScript math libraries.
+		x := fmt.Sprintf("%.6f", 360+(p.Lon*cos-(left+right)/2)*scale)
+		y := fmt.Sprintf("%.6f", 190+(-p.Lat-(top+bottom)/2)*scale)
+		points = append(points, x+","+y)
 		marker, err := r.render("atlas/point.html", fields{"X": x, "Y": y, "Name": p.Name.EN, "Number": i + 1})
 		if err != nil {
 			return "", err

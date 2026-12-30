@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -109,7 +110,7 @@ func (a Archive) GEDCOM() ([]byte, error) {
 		fmt.Fprintf(&out, "0 %s FAM\r\n%s\r\n", f.ref, strings.Join(f.lines, "\r\n"))
 	}
 	out.WriteString("0 TRLR\r\n")
-	if err := connected(out.String()); err != nil {
+	if err := reciprocal(out.String()); err != nil {
 		return nil, err
 	}
 	if err := a.Check(out.String()); err != nil {
@@ -119,7 +120,7 @@ func (a Archive) GEDCOM() ([]byte, error) {
 }
 
 // Validate the actual rows rather than assuming the source graph was exported.
-func connected(data string) error {
+func reciprocal(data string) error {
 	graph := map[string]map[string]bool{}
 	var id string
 	for line := range strings.SplitSeq(data, "\r\n") {
@@ -163,6 +164,20 @@ func (a Archive) ValidateGEDCOM(data []byte) error {
 var gedLine = regexp.MustCompile(`^(\d+) (?:(@[^@ ]+@) )?(\w+)(?: (.*))?$`)
 var exactDate = regexp.MustCompile(`^(?:\d{1,2} [A-Z]{3} )?(\d{4})$`)
 
+func eventYear(value string) int {
+	m := exactDate.FindStringSubmatch(value)
+	if m == nil {
+		return 0
+	}
+	if len(value) > 4 {
+		if _, err := time.Parse("2 Jan 2006", value); err != nil {
+			return 0
+		}
+	}
+	n, _ := strconv.Atoi(m[1])
+	return n
+}
+
 // ImportGEDCOM accepts only explicit evidence of death. An approximate date
 // alone never makes a name public. Imported names and years remain private.
 func ImportGEDCOM(data []byte) ([]byte, error) {
@@ -173,6 +188,7 @@ func ImportGEDCOM(data []byte) ([]byte, error) {
 		kind              string
 		person            object
 		parents, children []string
+		deathSeen         bool
 	}
 	var current *record
 	var records []*record
@@ -228,13 +244,18 @@ func ImportGEDCOM(data []byte) ([]byte, error) {
 						p["sex"] = value
 					}
 				case "DEAT":
-					if value == "Y" {
+					// Repeated or unsupported declarations need manual review.
+					if current.deathSeen || value != "" && value != "Y" {
+						event = ""
+						delete(p, "died")
+						p["living"] = true
+					} else if value == "Y" {
 						p["living"] = false
 					}
+					current.deathSeen = true
 				}
 			} else if level == "2" && tag == "DATE" {
-				if match := exactDate.FindStringSubmatch(value); match != nil {
-					n, _ := strconv.Atoi(match[1])
+				if n := eventYear(value); n != 0 {
 					if event == "BIRT" {
 						p["born"] = n
 					}

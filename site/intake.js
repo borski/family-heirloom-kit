@@ -16,6 +16,10 @@ function mountIntake(footer, tr) {
       status.textContent = tr('Choose one photo or one story.', 'Elige una foto o una historia.')
       return
     }
+    if (photo && (!['image/jpeg', 'image/png'].includes(photo.type) || !photo.size || photo.size > 5 * 1024 * 1024)) {
+      status.textContent = tr('Choose a JPEG or PNG up to 5 MiB.', 'Elige un archivo JPEG o PNG de hasta 5 MiB.')
+      return
+    }
     form.querySelector('button').disabled = true
     try {
       const response = await fetch('/upload', { method: 'POST', body: photo || story,

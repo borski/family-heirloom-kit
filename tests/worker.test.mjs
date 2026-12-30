@@ -13,7 +13,10 @@ function fixture() {
         return new Response('viewer')
       }
     },
-    QUARANTINE: { async put(...args) { writes.push(args) } }
+    QUARANTINE: {
+      async list() { return { keys: writes, list_complete: true } },
+      async put(...args) { writes.push(args) }
+    }
   }
   const auth = { Authorization: `Basic ${btoa(`family:${env.PASSCODE}`)}` }
   const send = (url, options = {}) => worker.fetch(new Request(origin + url, options), env)
@@ -40,14 +43,78 @@ test('missing credentials or configuration cannot expose a static asset', async 
 
 test('only the gated atlas may load Esri imagery', async () => {
   const { send, auth } = fixture()
-  for (const path of ['/atlas.html', '/atlas.js', '/globe.js', '/index.html']) {
+  for (const path of ['/atlas.html', '/atlas', '/atlas.js', '/globe.js', '/index.html']) {
     expect((await send(path)).status).toBe(401)
     const response = await send(path, { headers: auth })
     const csp = response.headers.get('Content-Security-Policy')
-    expect(csp.includes('https://server.arcgisonline.com')).toBe(path === '/atlas.html')
+    expect(csp.includes('https://server.arcgisonline.com')).toBe(['/atlas', '/atlas.html'].includes(path))
     expect(csp).toContain("default-src 'self'")
     expect(response.headers.get('Referrer-Policy')).toBe('no-referrer')
   }
+})
+
+test('HSTS covers assets, authentication failures and upload responses', async () => {
+  const { send, auth, upload } = fixture()
+  for (const response of [await send('/'), await send('/', { headers: auth }), await upload('note'), await upload('')]) {
+    expect(response.headers.get('Strict-Transport-Security')).toBe('max-age=63072000\x3b includeSubDomains')
+  }
+})
+
+test('full tree, clean URL and GEDCOM require explicit exposure even after authentication', async () => {
+  const { send, env, auth, assets } = fixture()
+  for (const path of ['/full.html', '/full', '/full/', '/%66ull.html', '/family.ged', '/family.ged?download=1']) {
+    for (const method of ['HEAD', 'GET']) expect((await send(path, { headers: auth, method })).status).toBe(404)
+  }
+  env.EXPOSE_FULL_TREE = true
+  expect((await send('/full', { headers: auth })).status).toBe(404)
+  expect(assets).toBeEmpty()
+  env.EXPOSE_FULL_TREE = 'true'
+  for (const path of ['/full.html', '/full', '/family.ged']) {
+    expect((await send(path)).status).toBe(401)
+    expect((await send(path, { headers: auth })).status).toBe(200)
+  }
+})
+
+test('malformed UTF-8, NULs and blank text never reach quarantine', async () => {
+  const { upload, writes } = fixture()
+  for (const bytes of [new Uint8Array([0xc3, 0x28]), new Uint8Array([65, 0, 66]), '  ']) {
+    expect((await upload(bytes)).status).toBe(400)
+  }
+  expect(writes).toBeEmpty()
+})
+
+test('quarantine enforces the pending limit across KV pages and fails closed without a listing', async () => {
+  const { env, upload, writes } = fixture()
+  let count = 198
+  env.QUARANTINE.list = async ({ prefix, limit, cursor }) => {
+    expect(prefix).toBe('pending/')
+    expect(limit).toBe(200)
+    if (!cursor) return { keys: Array(count), list_complete: false, cursor: 'next' }
+    return { keys: [{}], list_complete: true }
+  }
+  expect((await upload('one')).status).toBe(202)
+  count++
+  expect((await upload('two')).status).toBe(429)
+  delete env.QUARANTINE.list
+  expect((await upload('three')).status).toBe(503)
+  expect(writes).toHaveLength(1)
+})
+
+test('intake checks the selected photo before attempting a request', async () => {
+  const sent = []
+  const source = await Bun.file(new URL('../site/intake.js', import.meta.url)).text()
+  const mount = new Function('fetch', `${source}\nreturn mountIntake`)(async (_, request) => {
+    sent.push(request.body)
+    return { status: 202 }
+  })
+  const controls = { input: { files: [] }, textarea: { value: '' }, output: {}, button: {} }
+  const form = { querySelector: key => controls[key], reset() {} }
+  mount({ insertAdjacentHTML() {}, querySelector: () => form }, en => en)
+  for (const [type, size] of [['image/gif', 12], ['image/png', 0], ['image/jpeg', 5242881], ['image/png', 5242880]]) {
+    controls.input.files = [{ type, size }]
+    await form.onsubmit({ preventDefault() {} })
+  }
+  expect(sent).toEqual([{ type: 'image/png', size: 5242880 }])
 })
 
 test('upload enforces origin, rights, size, type, quarantine and no retrieval', async () => {

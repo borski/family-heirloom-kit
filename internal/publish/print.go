@@ -26,6 +26,7 @@ var heading = regexp.MustCompile(`<h[12]>[^<]{121}`)
 var image = regexp.MustCompile(`<img\b[^>]*>`)
 
 func auditHTML(data []byte, expected int) error {
+	data = withoutPixels(data)
 	pages := sheet.FindAllSubmatch(data, -1)
 	if len(pages) != expected || !bytes.Contains(data, []byte("@page { size: letter }")) ||
 		!bytes.Contains(data, []byte(".sheet { break-after: page }")) || !bytes.Contains(data, []byte("height: 11in")) ||

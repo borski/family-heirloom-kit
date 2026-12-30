@@ -23,9 +23,35 @@ func open(dir string) (*sql.DB, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}
+	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+		return nil, errors.New("use a private board directory, not a link")
+	}
+	if err := os.Chmod(dir, 0700); err != nil {
+		return nil, err
+	}
 	name, err := filepath.Abs(filepath.Join(dir, "board.sqlite"))
 	if err != nil {
 		return nil, err
+	}
+	// Create the database privately before SQLite creates its journal files.
+	f, err := os.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err == nil {
+		err = f.Close()
+	}
+	if err != nil && !errors.Is(err, os.ErrExist) {
+		return nil, err
+	}
+	for _, path := range []string{name, name + "-wal", name + "-shm"} {
+		info, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) && path != name {
+			continue
+		}
+		if err != nil || !info.Mode().IsRegular() {
+			return nil, errors.New("expected a regular board file, not a link")
+		}
+		if err := os.Chmod(path, 0600); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
 	}
 	uri := url.URL{Scheme: "file", Path: filepath.ToSlash(name), RawQuery: "_busy_timeout=15000"}
 	db, err := sql.Open("sqlite", uri.String())

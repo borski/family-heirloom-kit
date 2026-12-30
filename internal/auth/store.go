@@ -40,6 +40,14 @@ type state struct {
 
 var invalid = errors.New("invalid or unsupported cookie data")
 var domain = regexp.MustCompile(`^\.?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
+var restricted = regexp.MustCompile(`(?i)(^|\.)(familysearch|ancestry|gedmatch|myheritage|23andme|familytreedna)\.`)
+
+func checkDomain(host string) error {
+	if restricted.MatchString(host) {
+		return errors.New("this service is for manual lookup or personal exports only")
+	}
+	return nil
+}
 
 func (c *cookie) normalize() error {
 	c.Domain = strings.ToLower(c.Domain)
@@ -154,6 +162,11 @@ func save(incoming []cookie) error {
 	if len(incoming) == 0 {
 		return errors.New("no cookies to save")
 	}
+	for _, c := range incoming {
+		if err := checkDomain(c.Domain); err != nil {
+			return err
+		}
+	}
 	current, err := load()
 	if err != nil {
 		return err
@@ -179,6 +192,9 @@ func save(incoming []cookie) error {
 	}
 	if err := os.Mkdir(".cache", 0700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return errors.New("cannot create private session directory")
+	}
+	if err := os.Chmod(".cache", 0700); err != nil {
+		return errors.New("cannot secure private session directory")
 	}
 	if err := safeio.Replace(store, append(b, '\n')); err != nil {
 		return errors.New("cannot write private session cache")

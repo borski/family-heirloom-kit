@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 
+	kit "github.com/borski/family-heirloom-kit"
 	"github.com/borski/family-heirloom-kit/internal/archive"
 	"github.com/borski/family-heirloom-kit/internal/assets"
 	"github.com/borski/family-heirloom-kit/internal/imagegate"
@@ -86,21 +87,175 @@ func images(a archive.Archive, dir string, verify, strip bool) ([]string, error)
 	return src, errors.Join(issues...)
 }
 
-var viewerData = regexp.MustCompile(`(?is)<script\b[^>]*\bid\s*=\s*["']archive["'][^>]*>(.*?)</script\s*>`)
+var viewerData = regexp.MustCompile(`(?i)<script\b[^>]*\sid\s*=\s*["']archive["'][^>]*>`)
+var jsonScript = regexp.MustCompile(`(?i)\stype\s*=\s*["']application/json["']`)
+var pageTheme = regexp.MustCompile(`<html\b[^>]*\bdata-theme="([^"]+)"`)
+var plateSource = regexp.MustCompile(`<img src="data:image/(?:jpeg|png)\x3bbase64,`)
+
+// Omit the encoded pixels, not the image element or its caption. Avoid
+// running the print and text regexes over megabytes of photographic data.
+func withoutPixels(data []byte) []byte {
+	var compact bytes.Buffer
+	for {
+		prefix := plateSource.FindIndex(data)
+		if prefix == nil {
+			break
+		}
+		end := bytes.IndexByte(data[prefix[1]:], '"')
+		if end < 0 {
+			break
+		}
+		compact.Write(data[:prefix[1]])
+		encoded := data[prefix[1] : prefix[1]+end]
+		// html/template escapes plus signs in attribute values. Don't give
+		// arbitrary text in an override the same exemption as encoded bytes.
+		raw := bytes.ReplaceAll(encoded, []byte("&#43\x3b"), []byte("+"))
+		if _, err := base64.StdEncoding.Decode(make([]byte, base64.StdEncoding.DecodedLen(len(raw))), raw); err != nil {
+			compact.Write(encoded)
+		}
+		data = data[prefix[1]+end:]
+	}
+	if compact.Len() == 0 {
+		return data
+	}
+	compact.Write(data)
+	return compact.Bytes()
+}
+
+func viewerIsland(data []byte) (payload, rest []byte, err error) {
+	m := viewerData.FindIndex(data)
+	if m == nil || !jsonScript.Match(data[m[0]:m[1]]) {
+		return nil, nil, errors.New("missing viewer JSON island")
+	}
+	payload, after, ok := bytes.Cut(data[m[1]:], []byte("</script>"))
+	if !ok || viewerData.Match(after) {
+		return nil, nil, errors.New("expected one complete viewer JSON island")
+	}
+	return bytes.TrimSpace(payload), bytes.Join([][]byte{data[:m[0]], after}, nil), nil
+}
 
 func checkText(a archive.Archive, name string, data []byte) error {
-	if err := a.Check(string(data)); err != nil {
-		return err
-	}
 	if name == "index.html" || name == "full.html" {
-		for _, m := range viewerData.FindAllSubmatch(data, -1) {
-			if err := a.CheckJSON(m[1], name == "full.html"); err != nil {
-				return err
+		payload, rest, err := viewerIsland(data)
+		if err != nil {
+			return err
+		}
+		if err := a.CheckJSON(payload, name == "full.html"); err != nil {
+			return err
+		}
+		data = rest
+	}
+	if strings.HasSuffix(name, ".html") {
+		// Image bytes are checked separately and compared to a fresh render.
+		// Random base64 digits aren't narrative dates.
+		data = withoutPixels(data)
+		if err := a.Check(html.UnescapeString(string(data))); err != nil {
+			return err
+		}
+	}
+	return a.Check(string(data))
+}
+
+var scripts = map[string][]string{
+	"globe.js":   {"site/vendor/three.LICENSE", "site/vendor/three.min.js", "site/vendor/land.js", "site/globe.js"},
+	"viewer.js":  {"site/intake.js", "site/viewer.js"},
+	"atlas.js":   {"site/vendor/land.js", "atlas/atlas.js"},
+	"_worker.js": {"site/worker/_worker.js"},
+}
+
+func (r renderer) bundle(a archive.Archive, name string) ([]byte, error) {
+	var js bytes.Buffer
+	for _, source := range scripts[name] {
+		data, err := r.Read(source)
+		if err != nil {
+			return nil, err
+		}
+		// Embedded code and vendor notices contain no archive data. Still
+		// check any local changes and verify the complete bundle on disk.
+		original, err := kit.Defaults.ReadFile(source)
+		if err != nil {
+			return nil, err
+		}
+		if !bytes.Equal(data, original) {
+			if err := a.Check(string(data)); err != nil {
+				return nil, err
+			}
+		}
+		if strings.HasSuffix(source, ".LICENSE") {
+			fmt.Fprintf(&js, "/*\n%s*/\n", data)
+		} else {
+			js.Write(data)
+			if name != "_worker.js" {
+				js.WriteByte('\n')
 			}
 		}
 	}
-	if strings.HasSuffix(name, ".html") {
-		return a.Check(html.UnescapeString(string(data)))
+	return js.Bytes(), nil
+}
+
+func freshPDF(input, out string) error {
+	pdf, err := os.Stat(filepath.Join(out, "book.pdf"))
+	if err != nil {
+		return err
+	}
+	for _, path := range []string{filepath.Join(input, "archive.json"), filepath.Join(out, "book.html")} {
+		info, err := os.Stat(path)
+		if err != nil {
+			return err
+		}
+		if pdf.ModTime().Before(info.ModTime()) {
+			return fmt.Errorf("book.pdf is older than %s, rebuild the book", filepath.Base(path))
+		}
+	}
+	return nil
+}
+
+// Verify the exact reviewed edition, including images and all text outside
+// the JSON island. The viewer, atlas and book can use different themes.
+func (r renderer) verifyEdition(a archive.Archive, out string, files []string) error {
+	for _, name := range files {
+		if name == "family.ged" || name == "book.pdf" {
+			continue
+		}
+		got, err := safeio.Read(filepath.Join(out, name))
+		if err != nil {
+			return err
+		}
+		var want []byte
+		if strings.HasSuffix(name, ".js") {
+			want, err = r.bundle(a, name)
+		} else {
+			if m := pageTheme.FindSubmatch(got); m != nil {
+				r.theme = string(m[1])
+				if !slices.Contains(themes, r.theme) {
+					return fmt.Errorf("%s: unknown theme", name)
+				}
+			}
+			var doc template.HTML
+			switch name {
+			case "index.html", "full.html":
+				doc, err = r.viewer(a, name == "full.html")
+			case "atlas.html":
+				doc, err = r.atlas(a)
+			case "book.html":
+				if bytes.Contains(got, []byte(`<div class="kicker">Personal edition</div>`)) {
+					r.voice = "personal"
+				} else if bytes.Contains(got, []byte(`<div class="kicker">Chronicle</div>`)) {
+					r.voice = "chronicle"
+				}
+				if err := a.Prose(r.voice); err != nil {
+					return err
+				}
+				doc, err = r.book(a)
+			}
+			want = []byte(doc)
+		}
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(got, want) {
+			return fmt.Errorf("%s differs from the approved edition, rebuild before publication", name)
+		}
 	}
 	return nil
 }
@@ -132,7 +287,7 @@ func (o Options) gates(a archive.Archive, input, out, cmd string, files []string
 				return err
 			}
 			for _, name := range files {
-				if name == "family.ged" {
+				if name == "family.ged" || strings.HasSuffix(name, ".js") {
 					continue
 				}
 				data, err := safeio.Read(filepath.Join(out, name))
@@ -141,7 +296,9 @@ func (o Options) gates(a archive.Archive, input, out, cmd string, files []string
 				}
 				switch name {
 				case "book.pdf":
-					err = auditPDF(data, pageCount(a), a.Title.EN)
+					if err = freshPDF(input, out); err == nil {
+						err = auditPDF(data, pageCount(a), a.Title.EN)
+					}
 				case "book.html":
 					err = auditHTML(data, pageCount(a))
 				}
@@ -232,7 +389,7 @@ func Run(cmd string, o Options) error {
 		return err
 	}
 	a, ged, err := o.gates(a, input, out, cmd, files)
-	if err != nil || cmd == "verify" {
+	if err != nil {
 		return err
 	}
 	l, err := assets.Open(dir)
@@ -241,6 +398,9 @@ func Run(cmd string, o Options) error {
 	}
 	defer l.Close()
 	r := renderer{Loader: l, theme: o.Theme, voice: o.Voice, templates: map[string]*template.Template{}}
+	if cmd == "verify" {
+		return r.verifyEdition(a, out, files)
+	}
 	stage, err := os.MkdirTemp(dir, ".checks-build-*")
 	if err != nil {
 		return err
@@ -252,25 +412,18 @@ func Run(cmd string, o Options) error {
 		}
 		return os.WriteFile(filepath.Join(stage, name), data, 0600)
 	}
-	bundle := func(name string, sources ...string) error {
-		var js bytes.Buffer
-		for _, source := range sources {
-			data, err := l.Read(source)
-			if err != nil {
-				return err
-			}
-			if strings.HasSuffix(source, ".LICENSE") {
-				fmt.Fprintf(&js, "/*\n%s*/\n", data)
-			} else {
-				js.Write(data)
-				js.WriteByte('\n')
-			}
+	bundle := func(name string) error {
+		js, err := r.bundle(a, name)
+		if err != nil {
+			return err
 		}
-		return write(name, js.Bytes())
+		return os.WriteFile(filepath.Join(stage, name), js, 0600)
 	}
 	if cmd == "build" {
-		if err := bundle("globe.js", "site/vendor/three.LICENSE", "site/vendor/three.min.js", "site/vendor/land.js", "site/globe.js"); err != nil {
-			return err
+		for _, name := range []string{"globe.js", "viewer.js", "_worker.js"} {
+			if err := bundle(name); err != nil {
+				return err
+			}
 		}
 		for _, name := range []string{"index.html", "full.html"} {
 			view, err := r.viewer(a, name == "full.html")
@@ -281,22 +434,12 @@ func Run(cmd string, o Options) error {
 				return err
 			}
 		}
-		if err := bundle("viewer.js", "site/intake.js", "site/viewer.js"); err != nil {
-			return err
-		}
-		worker, err := l.Read("site/worker/_worker.js")
-		if err != nil {
-			return err
-		}
-		if err := write("_worker.js", worker); err != nil {
-			return err
-		}
 		if err := write("family.ged", ged); err != nil {
 			return err
 		}
 	}
 	if cmd == "build" || cmd == "atlas" {
-		if err := bundle("atlas.js", "site/vendor/land.js", "atlas/atlas.js"); err != nil {
+		if err := bundle("atlas.js"); err != nil {
 			return err
 		}
 		atlas, err := r.atlas(a)
@@ -329,6 +472,9 @@ func Run(cmd string, o Options) error {
 		return err
 	}
 	if err := os.MkdirAll(out, 0700); err != nil {
+		return err
+	}
+	if err := os.Chmod(out, 0700); err != nil {
 		return err
 	}
 	for _, name := range built {

@@ -11,6 +11,9 @@ import (
 
 func TestImportAndStatus(t *testing.T) {
 	t.Chdir(t.TempDir())
+	if err := os.Mkdir(".cache", 0755); err != nil {
+		t.Fatal(err)
+	}
 	var out bytes.Buffer
 	if err := Status(&out); err != nil || out.String() != "No saved sessions.\n" {
 		t.Fatal("bad empty status")
@@ -33,6 +36,9 @@ func TestImportAndStatus(t *testing.T) {
 		info, err := os.Stat(store)
 		if err != nil || info.Mode().Perm() != 0600 {
 			t.Fatal("session cache must be owner-only")
+		}
+		if info, err := os.Stat(".cache"); err != nil || info.Mode().Perm() != 0700 {
+			t.Fatal("session directory must be owner-only")
 		}
 		if name == 0 {
 			s, err := load()
@@ -64,6 +70,33 @@ func TestImportAndStatus(t *testing.T) {
 	after, err := load()
 	if err != nil || len(after.Cookies) != 4 {
 		t.Fatal("bad input damaged saved sessions")
+	}
+}
+
+func TestRestrictedDomainsOnLoginAndImport(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for _, host := range []string{"www.FamilySearch.org", "ancestry.co.uk", "search.gedmatch.ca", "myheritage.es", "23andme.org", "familytreedna.com.au"} {
+		if _, err := siteURL("https://" + host); err == nil {
+			t.Fatal("allowed a restricted host", host)
+		}
+		for _, payload := range []string{
+			`[{"domain":"allowed.example","name":"one"},{"domain":".` + host + `","name":"two","value":"private-fixture"}]`,
+			"#HttpOnly_." + host + "\tTRUE\t/\tTRUE\t0\tname\tprivate-fixture\n",
+		} {
+			if err := os.WriteFile("export", []byte(payload), 0600); err != nil {
+				t.Fatal(err)
+			}
+			err := Import("export")
+			if err == nil || !strings.Contains(err.Error(), "manual lookup") || strings.Contains(err.Error(), "private-fixture") {
+				t.Fatal("expected a clean policy rejection", host)
+			}
+			if _, err := os.Stat(store); !os.IsNotExist(err) {
+				t.Fatal("partially imported a restricted batch")
+			}
+		}
+	}
+	if _, err := siteURL("https://notancestry.example"); err != nil {
+		t.Fatal("matched part of an unrelated domain label", err)
 	}
 }
 

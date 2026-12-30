@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
-import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { chmodSync, lstatSync, readFileSync, readdirSync } from 'node:fs'
 import { posix, join } from 'node:path'
+import { writePrivate } from '../lib/output.mjs'
 
 function* files(root, prefix = '') {
   for (const entry of readdirSync(join(root, prefix), { withFileTypes: true })) {
@@ -26,6 +27,7 @@ function checkLinks(path, text, paths) {
 }
 
 export function verifyWave(root, write = false) {
+  if (!lstatSync(root).isDirectory()) throw new Error('Use a private evidence directory, not a link')
   const paths = new Set([...files(root)].sort())
   if (!paths.size) throw new Error('Empty evidence directory')
   const hashes = new Map()
@@ -40,8 +42,10 @@ export function verifyWave(root, write = false) {
   }
   const manifest = join(root, 'manifest.json')
   const content = JSON.stringify(rows, null, 2) + '\n'
-  if (write) writeFileSync(manifest, content)
-  else if (readFileSync(manifest, 'utf8') !== content) throw new Error('Evidence manifest changed')
+  if (write) {
+    chmodSync(root, 0o700)
+    writePrivate(manifest, content)
+  } else if (readFileSync(manifest, 'utf8') !== content) throw new Error('Evidence manifest changed')
   return rows
 }
 

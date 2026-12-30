@@ -1,5 +1,5 @@
 import { Database } from 'bun:sqlite'
-import { mkdirSync } from 'node:fs'
+import { chmodSync, lstatSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 
 const channels = ['#breakthroughs', '#dead-ends', '#needs-blind-read']
@@ -9,9 +9,20 @@ Channels: ${channels.join(' ')}`
 
 export function board(dir, [command, first, agent, ...text]) {
   mkdirSync(dir, { recursive: true, mode: 0o700 })
-  const db = new Database(join(dir, 'board.sqlite'), { create: true, strict: true })
+  if (!lstatSync(dir).isDirectory()) throw new Error('Use a private board directory, not a link')
+  chmodSync(dir, 0o700)
+  const path = join(dir, 'board.sqlite')
+  for (const file of [path, path + '-wal', path + '-shm']) {
+    const info = lstatSync(file, { throwIfNoEntry: false })
+    if (!info) continue
+    if (!info.isFile()) throw new Error('Expected a regular board file, not a link')
+    chmodSync(file, 0o600)
+  }
+  const db = new Database(path, { create: true, strict: true })
   try {
+    chmodSync(path, 0o600)
     db.run('PRAGMA busy_timeout = 15000')
+    if (db.query('PRAGMA journal_mode = WAL').get().journal_mode !== 'wal') throw new Error('The board requires SQLite WAL mode')
     db.run(`CREATE TABLE IF NOT EXISTS tasks (
       id INTEGER PRIMARY KEY, title TEXT NOT NULL, state TEXT DEFAULT 'open', owner TEXT)`)
     db.run(`CREATE TABLE IF NOT EXISTS messages (

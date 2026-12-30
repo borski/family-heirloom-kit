@@ -46,11 +46,11 @@ func readMemorial(data []byte, lang string) (archive.Archive, memorial, error) {
 	if !language.MatchString(lang) || !m.Approved {
 		return a, m, errors.New("choose an approved dossier language")
 	}
-	coverRole := a.Plates[0].Role
-	if len(a.People) != 1 || a.People[0].Living || a.People[0].Died == 0 || len(a.Plates) != 3 ||
-		(coverRole != "portrait" && coverRole != "place" && coverRole != "document") ||
+	// The schema already constrains a supplied role. Check the approved
+	// plate count first, since every submitted image may have been withheld.
+	if len(a.People) != 1 || a.People[0].Living || a.People[0].Died == 0 || len(a.Plates) != 3 || a.Plates[0].Role == "" ||
 		len(a.Plates[1].Boxes) == 0 || len(a.Plates[2].Boxes) == 0 {
-		return a, m, errors.New("a memorial needs one deceased subject with a death year, an approved cover plate (portrait, place or document) and two annotated records")
+		return a, m, errors.New("a memorial needs one deceased subject with a death year, an approved cover plate with a role and two annotated records")
 	}
 	if len(m.Records) != 2 || len(m.Citations) == 0 || len(m.Timeline) == 0 || len(m.Locations) == 0 {
 		return a, m, errors.New("missing record notes, citations, timeline or locator")
@@ -191,6 +191,9 @@ func Dossier(dir, theme, lang string) error {
 	}
 	if info, err := os.Lstat(out); err != nil || !info.IsDir() {
 		return errors.New("dist must be a dedicated directory, not a link")
+	}
+	if err := os.Chmod(out, 0700); err != nil {
+		return err
 	}
 	entries, err := os.ReadDir(out)
 	if err != nil {

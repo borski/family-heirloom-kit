@@ -190,7 +190,8 @@ bun importers/from-vault.mjs private/notes > private/notes.json
 The GEDCOM reader takes a UTF-8 [5.5.1](https://gedcom.io/specifications/ged551-with-inline-errata.html)
 subset. It reads individual names, sex, birth and death years, parent and partner links
 from family records. It treats a person as living unless it finds `DEAT Y` or
-a dated death. Check dates, alternate parents and disconnected branches by hand.
+a death with an exact year or valid calendar date. Repeated `DEAT` tags
+keep the person private for review. Check dates and alternate parents by hand.
 It preserves the pair in a two-partner family even without children. That
 link doesn't prove a marriage. It doesn't import marriage events, notes,
 citations or media.
@@ -247,10 +248,11 @@ bun gates/gedcom.mjs private/archive.json private/edition/family.ged
 ```
 
 Use a dedicated output directory. Rebuilding replaces its edition, including
-any previous PDF. The export requires one connected family. Only deceased
-records carry names and dates. Living people appear as anonymous `Living`
-links with `SEX U`. The validator compares the entire file with a fresh export
-and checks reciprocal links and connectivity. Keep the original GEDCOM.
+any previous PDF. The export requires at least one deceased person. You can
+include unlinked people and separate branches. Only public deceased records
+carry names and dates. Everyone else appears as `Living` with `SEX U`.
+The validator compares the entire file with a fresh export and checks
+reciprocal links. Keep the original GEDCOM.
 
 ## Print and travel
 
@@ -403,16 +405,19 @@ The local files have no access control. For [Cloudflare Pages advanced mode](htt
 keep `_worker.js` at the root of the built edition. Use HTTPS. Configure a
 random `PASSCODE` secret of 16 to 128 printable ASCII characters without
 spaces. The browser asks for user `family` and the passcode. Missing or invalid
-configuration denies access. Set edge rate limits and verify that every asset
-and preview URL rejects unauthenticated requests. Don't put a public cache or
-another unprotected origin in front of these files.
+configuration denies access. Even after sign-in, the fuller tree and GEDCOM
+stay blocked unless you set `EXPOSE_FULL_TREE` to `true`. Set edge rate limits
+and verify that every asset and preview URL rejects unauthenticated requests.
+Don't put a public cache or another unprotected origin in front of these files.
 
 For contributions, bind a private [KV namespace](https://developers.cloudflare.com/kv/api/write-key-value-pairs/)
 as `QUARANTINE`. The form accepts one owner-approved JPEG or PNG up to 5 MiB
 or a text story up to 64 KiB. Intake stores the original, including metadata,
-under a random `pending/` key for up to 30 days. No download or automatic
-publication route exists. Review untrusted bytes separately. Strip metadata
-and get editorial approval before adding a copy to the archive.
+under a random `pending/` key for up to 30 days. Intake pauses when KV lists
+200 pending items. Concurrent writes can appear late in that count.
+No download or automatic publication route exists. Review untrusted bytes
+separately. Strip metadata and get editorial approval before adding a copy
+to the archive.
 
 Code: [MIT](LICENSE). Fictional demo: [public domain](examples/demo-family/README.md).
 Neither license covers material you import.

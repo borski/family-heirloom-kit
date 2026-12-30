@@ -24,7 +24,7 @@ func draft(people []object) ([]byte, error) {
 
 var block = regexp.MustCompile(`(?s)^---\n(.*?)\n---(?:\n|$)`)
 var field = regexp.MustCompile(`^(\w+):\s*(.*)$`)
-var heading = regexp.MustCompile(`(?m)^# (.+)$`)
+var decimalYear = regexp.MustCompile(`^[0-9]{1,4}$`)
 
 func ImportVault(dir string) ([]byte, error) {
 	var people []object
@@ -73,9 +73,6 @@ func ImportVault(dir string) ([]byte, error) {
 		}
 		if fields["name"] == "" {
 			fields["name"] = "Unknown"
-			if h := heading.FindStringSubmatch(note); h != nil {
-				fields["name"] = h[1]
-			}
 		}
 		living := fields["living"] != "false"
 		p := object{"id": fields["id"], "name": fields["name"], "living": living, "sex": "U"}
@@ -88,11 +85,14 @@ func ImportVault(dir string) ([]byte, error) {
 			}
 		}
 		for _, k := range []string{"born", "died"} {
-			if fields[k] != "" && (k != "died" || !living) {
-				n, err := strconv.Atoi(fields[k])
-				if err != nil {
-					return errors.New("expected numeric year")
-				}
+			if fields[k] == "" {
+				continue
+			}
+			n, err := strconv.Atoi(fields[k])
+			if err != nil || !decimalYear.MatchString(fields[k]) || n == 0 {
+				return errors.New("expected decimal year from 1 to 9999")
+			}
+			if k != "died" || !living {
 				p[k] = n
 			}
 		}

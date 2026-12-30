@@ -19,9 +19,8 @@ let activePlate = 0
 const tr = (en, es) => lang === 'en' ? en : es
 const local = value => typeof value === 'string' ? value : value?.[lang] ?? value?.en ?? ''
 function safe(text) {
-  const node = document.createElement('span')
-  node.textContent = text
-  return node.innerHTML
+  return String(text).replaceAll('&', '&amp\x3b').replaceAll('<', '&lt\x3b')
+    .replaceAll('>', '&gt\x3b').replaceAll('"', '&quot\x3b').replaceAll("'", '&#39\x3b')
 }
 const name = id => safe(byId.get(id).name)
 const dates = p => [p.born, p.died].map(n => n ?? '?').join(tr(' to ', ' a '))
@@ -219,7 +218,7 @@ function render() {
   page.innerHTML = `<nav><div class="controls"><a class="brand" href="#family">${tr('Family archive', 'Archivo familiar')}</a>
     <a href="atlas.html">Atlas</a>
     ${data.plates.length ? `<a href="#plates">${tr('Plates', 'Láminas')}</a>` : ''}
-    <a href="#kin">${tr('Path finder', 'Parentesco')}</a>
+    ${people.length > 1 ? `<a href="#kin">${tr('Path finder', 'Parentesco')}</a>` : ''}
     <a href="book.html">${tr('Print book', 'Libro')}</a></div>
     <div class="controls"><label>${tr('Edition', 'Edición')} <select id="theme">
     <option value="classic-folio">Classic Folio</option><option value="vilna-press">Vilna Press</option>

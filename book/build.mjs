@@ -1,10 +1,28 @@
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { chmodSync, readFileSync, renameSync, rmSync } from 'node:fs'
-import { css, en, escape, load, options, read, render } from '../lib/archive.mjs'
+import { readFileSync } from 'node:fs'
+import { css, en, escape, escapeText, load, options, read, render } from '../lib/archive.mjs'
+import { stageBuild } from '../lib/output.mjs'
 import { checkProse } from '../gates/prose-hygiene.mjs'
-import { assertCleanZeroLeak } from '../gates/redact.mjs'
+import { checkHTML } from '../gates/redact.mjs'
 import { auditHTML, auditLayout, chrome } from './audit.mjs'
+
+// Audit Chromium's local output profile, not arbitrary third-party PDFs.
+export function auditPDF(pdf, pages, title) {
+  if (!pdf.startsWith('%PDF-') || !pdf.trimEnd().endsWith('%%EOF') ||
+    (pdf.match(/\/MediaBox\s*\[\s*0 0 612 792\s*\]/g) ?? []).length !== pages ||
+    (pdf.match(/\/Type\s*\/Page\b/g) ?? []).length !== pages) throw new Error('Unexpected PDF page count or paper size')
+  const fonts = (pdf.match(/\/FontFile[23]?\s+\d+ 0 R/g) ?? []).length
+  if (!fonts || fonts !== (pdf.match(/\/Type\s*\/FontDescriptor\b/g) ?? []).length ||
+    /\/Subtype\s*\/Type3\b/.test(pdf)) throw new Error('PDF fonts are missing or not embedded')
+  const normalized = title.trim().replace(/\s+/g, ' ')
+  const literal = normalized.replace(/[\\()]/g, '\\$&')
+  const wide = Buffer.from('\ufeff' + normalized, 'utf16le').swap16().toString('hex').toUpperCase()
+  if (/\/(?:Author|Subject|Keywords|Metadata|JavaScript|EmbeddedFile)\b|file:\/\//i.test(pdf) ||
+    !(pdf.includes(`/Title (${literal})`) || pdf.includes(`/Title <${wide}>`))) {
+    throw new Error('Unexpected PDF title or identifying metadata')
+  }
+}
 
 export async function buildBook(config, { archive, source } = load(config)) {
   checkProse(archive, config.voice)
@@ -13,7 +31,7 @@ export async function buildBook(config, { archive, source } = load(config)) {
   const byId = new Map(people.map(p => [p.id, p.name]))
   const first = Math.min(...people.map(p => p.born).filter(Boolean))
   const last = Math.max(...people.map(p => p.died).filter(Boolean))
-  const photo = p => render('book/photo.html', { Image: p.src, Caption: escape(en(p.caption)) })
+  const photo = p => render('book/photo.html', { Image: escape(p.src), Caption: escape(en(p.caption)) })
   const edition = config.voice === 'personal' ? 'Personal edition' : 'Chronicle'
   const pages = [render('book/cover.html', {
     Title: title, Edition: edition, Period: first <= last ? `${first} to ${last}` : '', Imprint: 'A family history',
@@ -34,7 +52,8 @@ export async function buildBook(config, { archive, source } = load(config)) {
     const content = render(i ? 'book/entry.html' : 'book/person.html', {
       ID: person.id, Name: escape(person.name), Born: person.born ?? '?', Died: person.died ?? '?',
       Story: escape(en(story)), Parents: escape(line),
-      Chart: detail ? photo(chart) : '', Detail: detail ? `Chart detail · ${escape(en(chart.caption))}` : '',
+      Chart: detail ? photo({ ...chart, caption: `Chart detail · ${en(chart.caption)}` }) : '',
+      Detail: detail ? `Chart detail · ${escape(en(chart.caption))}` : '',
       Source: escape(person.source ?? ''), Quote: escape(en(person.quote))
     })
     const size = Math.max([...en(person.bio)].length, [...en(person.personal)].length) +
@@ -60,42 +79,34 @@ export async function buildBook(config, { archive, source } = load(config)) {
     pages.push(render('book/plate.html', {
       Number: num(i), Caption: escape(en(plate.caption)),
       Mat: render('book/mat.html', {
-        Image: plate.src, Caption: escape(en(plate.caption)),
+        Image: escape(plate.src), Caption: escape(en(plate.caption)),
         Boxes: plate.boxes.map(({ rect: [X, Y, W, H] }, n) => render('book/box.html', {
           X, Y, W, H, CX: clamp(X), CY: clamp(Y), Number: n + 1
         })).join('')
       }),
-      Notes: plate.boxes.map((box, j) => `<p><b>${j + 1}.</b> ${escape(en(box.text))}</p>`).join(''),
-      Subjects: plate.subjects.map(id => `<a href="#${id}">${escape(byId.get(id))}</a>`).join(' · ')
+      Notes: plate.boxes.map((box, j) => `<p><b>${j + 1}.</b> ${escapeText(en(box.text))}</p>`).join(''),
+      Subjects: plate.subjects.map(id => `<a href="#${id}">${escapeText(byId.get(id))}</a>`).join(' · ')
     }))
   }
   const html = render('book/book.html', {
-    Theme: config.theme, Title: title, Lang: 'en', CSS: css() + read('book/print.css'), Measure: read('book/measure.js'),
+    Theme: config.theme, Title: title, Lang: 'en', CSS: css('book/print.css'), Measure: read('book/measure.js'),
     Pages: pages.map((page, i) => render('book/sheet.html', {
       Header: i ? title : 'Family history', Content: page, Number: i + 1,
       Edition: edition
     })).join('')
   })
-  assertCleanZeroLeak(html, source)
-  auditHTML(html)
-  const path = join(config.out, 'book.html')
-  await Bun.write(path, html)
-  chmodSync(path, 0o600)
-  if (config.pdf) {
-    auditLayout(path)
-    const temp = resolve(config.out, `.${crypto.randomUUID()}.pdf`)
-    try {
-      chrome(['--no-pdf-header-footer', `--print-to-pdf=${temp}`, pathToFileURL(resolve(path)).href])
-      chmodSync(temp, 0o600)
-      const pdf = readFileSync(temp).toString('latin1')
-      if (!pdf.startsWith('%PDF-') || !/\/MediaBox\s*\[\s*0 0 612 792\s*\]/.test(pdf)
-        || /\/Subtype\s*\/Type3\b/.test(pdf)
-        || (pdf.match(/\/Type\s*\/Page\b/g) ?? []).length !== pages.length) throw new Error('Unexpected PDF fonts, page count or paper size')
-      renameSync(temp, join(config.out, 'book.pdf'))
-    } finally {
-      rmSync(temp, { force: true })
+  checkHTML(html, source)
+  if (auditHTML(html) !== pages.length) throw new Error('Unexpected book page count')
+  await stageBuild(config.out, async stage => {
+    const path = join(stage, 'book.html')
+    await Bun.write(path, html)
+    if (config.pdf) {
+      auditLayout(path)
+      const pdf = join(stage, 'book.pdf')
+      chrome(['--no-pdf-header-footer', `--print-to-pdf=${pdf}`, pathToFileURL(resolve(path)).href])
+      auditPDF(readFileSync(pdf).toString('latin1'), pages.length, en(archive.title))
     }
-  }
+  })
 }
 
 if (import.meta.main) await buildBook(options())

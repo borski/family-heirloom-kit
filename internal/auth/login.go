@@ -30,10 +30,8 @@ func siteURL(site string) (*url.URL, error) {
 		return nil, errors.New("use jewishgen, jri-poland or an HTTPS site without credentials, a query or a fragment")
 	}
 	u.Host = strings.ToLower(u.Host)
-	for _, host := range []string{"familysearch.org", "ancestry.com", "gedmatch.com", "myheritage.com", "23andme.com", "23andme.org", "familytreedna.com"} {
-		if u.Host == host || strings.HasSuffix(u.Host, "."+host) {
-			return nil, errors.New("this service is for manual lookup or personal exports only")
-		}
+	if err := checkDomain(u.Host); err != nil {
+		return nil, err
 	}
 	return u, nil
 }

@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -110,8 +111,28 @@ func build() error {
 	if err := copyFile("demo/dossier.pdf", filepath.Join(memorial, "dist", "dossier.pdf")); err != nil {
 		return err
 	}
-	if err := os.RemoveAll(".checks-showcase"); err != nil {
+	return install(out)
+}
+
+func install(out string) error {
+	const target = ".checks-showcase"
+	const marker = ".heirloom-showcase"
+	if err := os.WriteFile(filepath.Join(out, marker), nil, 0600); err != nil {
 		return err
 	}
-	return os.Rename(out, ".checks-showcase")
+	info, err := os.Lstat(target)
+	if err == nil {
+		if !info.IsDir() {
+			return errors.New("refusing to replace a showcase link or file")
+		}
+		if mark, err := os.Lstat(filepath.Join(target, marker)); err != nil || !mark.Mode().IsRegular() {
+			return errors.New("refusing to remove an unmarked .checks-showcase directory")
+		}
+		if err := os.RemoveAll(target); err != nil {
+			return err
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	return os.Rename(out, target)
 }

@@ -18,23 +18,28 @@ export function fromVault(dir) {
     const note = readFileSync(path, 'utf8').replaceAll('\r\n', '\n')
     const block = note.match(/^---\n([\s\S]*?)\n---(?:\n|$)/)
     if (!block) continue
-    const fields = Object.fromEntries(block[1].split('\n').map(line => {
+    const fields = Object.create(null)
+    for (const line of block[1].split('\n')) {
       const pair = line.match(/^(\w+):\s*(.*)$/)
       if (!pair) throw new Error('Use one key and value per line')
-      return [pair[1], pair[2].trim().replace(/^(['"])(.*)\1$/, '$2')]
-    }))
+      if (Object.hasOwn(fields, pair[1])) throw new Error('Duplicate vault field')
+      fields[pair[1]] = pair[2].trim().replace(/^(['"])(.*)\1$/, '$2')
+    }
     if (fields.type !== 'person' && !fields.name) continue
     const person = {
       id: fields.id || basename(path, '.md'),
-      name: fields.name || note.match(/^# (.+)$/m)?.[1] || 'Unknown',
+      name: fields.name || 'Unknown',
       sex: fields.sex || 'U',
       living: fields.living !== 'false',
       parents: (fields.parents ?? '').replace(/^\[|\]$/g, '').split(',').map(s => s.trim()).filter(Boolean),
       spouses: (fields.spouses ?? '').replace(/^\[|\]$/g, '').split(',').map(s => s.trim()).filter(Boolean)
     }
     if (fields.private) person.private = fields.private !== 'false'
-    if (fields.born) person.born = Number(fields.born)
-    if (!person.living && fields.died) person.died = Number(fields.died)
+    for (const key of ['born', 'died']) {
+      if (!fields[key]) continue
+      if (!/^\d{1,4}$/.test(fields[key]) || !Number(fields[key])) throw new Error('Expected decimal year from 1 to 9999')
+      if (key !== 'died' || !person.living) person[key] = Number(fields[key])
+    }
     for (const key of ['bio', 'personal', 'source', 'quote', 'parentEvidence']) if (fields[key]) person[key] = fields[key]
     people.push(person)
   }

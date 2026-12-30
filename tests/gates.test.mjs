@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
-import { crc32 } from 'node:zlib'
+import { crc32, deflateSync } from 'node:zlib'
 import { redact, assertCleanZeroLeak } from '../gates/redact.mjs'
 import { stripExif, assertZeroGPS } from '../gates/exif-strip.mjs'
 import { checkProse, lint } from '../gates/prose-hygiene.mjs'
@@ -39,6 +39,46 @@ test('redaction is deterministic and drops contact fields, private media and unk
   expect(() => assertCleanZeroLeak({ ...first.people.at(-1), born: 1969 }, source)).toThrow()
 })
 
+test('interval redaction preserves structural keys, markers and short literal word boundaries', () => {
+  const source = {
+    privateTerms: ['name', 'bio', 'Priv', 'Riva', 'abcdef', 'defghi', 'abab', 'baba', 'A.B'],
+    title: 'Priv Riva [private] abcdefghi ababa xA.Bz A.B',
+    people: [{ id: 'a', name: 'Public', living: false, bio: 'The name' }]
+  }
+  const clean = redact(source)
+  expect(clean.title).toBe('[private] [private] [private] [private] [private] xA.Bz [private]')
+  expect(clean.people[0].name).toBe('Public')
+  expect(clean.people[0].bio).toBe('The [private]')
+  for (const term of ['[private] Riva', 'Priv', 'A.B']) expect(() => assertCleanZeroLeak(term, source)).toThrow()
+})
+
+test('short names in unspaced scripts are detected inside words', () => {
+  const source = {
+    privateTerms: ['王小明', '김민준', 'かな', 'アキ', 'สม'], people: [],
+    title: '在王小明家 김민준의 本かな子 本アキ子 คนสมชาย'
+  }
+  expect(redact(source).title).toBe('在[private]家 [private]의 本[private]子 本[private]子 คน[private]ชาย')
+  for (const word of source.title.split(' ')) expect(() => assertCleanZeroLeak(word, source)).toThrow()
+})
+
+test('withheld subjects protect nested notes and captions, private death years stay hidden unless shared', () => {
+  const terms = ['2002', 'North Dock', 'The blue door', 'Signpost', 'Hidden ink', 'Secreto']
+  const source = {
+    title: '1981 ' + terms.join(' '),
+    people: [{ id: 'a', living: false, name: 'Public', born: 1981 },
+      { id: 'b', living: false, private: true, name: 'Hidden', born: 1981, died: 2002 },
+      { id: 'c', living: true, name: 'Child' }],
+    places: [{ name: 'North Dock', note: 'The blue door', lat: 1, lon: 2, approved: true, subjects: ['b'] }],
+    plates: [{ file: 'note.png', approved: true, subjects: ['c'], caption: 'Signpost',
+      boxes: [{ rect: [0, 0, 10, 10], text: { en: 'Hidden ink', es: 'Secreto' } }] }]
+  }
+  const clean = redact(source)
+  expect(clean.title).toBe('1981' + ' [private]'.repeat(6))
+  expect(clean.plates).toBeEmpty()
+  expect(clean.places).toBeEmpty()
+  for (const term of terms) expect(() => assertCleanZeroLeak(term, source)).toThrow()
+})
+
 test('PNG metadata and trailers are removed without changing pixels', () => {
   const original = readFileSync(new URL('../examples/demo-family/manifest.png', import.meta.url))
   const payload = Buffer.from('eXIfGPSLatitude')
@@ -54,8 +94,36 @@ test('PNG metadata and trailers are removed without changing pixels', () => {
   expect(() => stripExif(Buffer.from('not a photo'))).toThrow()
 })
 
+test('PNG enforces dimensions, complete bounded IDAT streams and valid scanline filters', () => {
+  const chunk = (type, bytes) => {
+    const result = Buffer.alloc(12 + bytes.length)
+    result.writeUInt32BE(bytes.length)
+    result.write(type, 4)
+    bytes.copy(result, 8)
+    result.writeUInt32BE(crc32(result.subarray(4, -4)), result.length - 4)
+    return result
+  }
+  const image = (stream, width = 1, height = 1, interlace = 0) => {
+    const header = Buffer.alloc(13)
+    header.writeUInt32BE(width)
+    header.writeUInt32BE(height, 4)
+    header[8] = 8
+    header[12] = interlace
+    return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', header),
+      chunk('IDAT', stream.subarray(0, 3)), chunk('IDAT', stream.subarray(3)), chunk('IEND', Buffer.alloc(0))])
+  }
+  const good = deflateSync(Buffer.from([0, 255]))
+  assertZeroGPS(image(good))
+  assertZeroGPS(image(good, 1, 1, 1))
+  for (const bad of [image(good, 0, 1), image(good, 10000, 8001), image(good.subarray(0, -1)),
+    image(Buffer.concat([good, good])), image(deflateSync(Buffer.from([5, 1]))),
+    image(deflateSync(Buffer.alloc(1))), image(deflateSync(Buffer.alloc(3)))]) {
+    expect(() => stripExif(bad)).toThrow()
+  }
+})
+
 test('JPEG removes APP and comments across scans, preserves escaped pixel data and rejects malformed lengths', () => {
-  const start = [255, 216, 255, 192, 0, 2]
+  const start = [255, 216, 255, 192, 0, 11, 8, 0, 1, 0, 1, 1, 1, 17, 0]
   const scan = [255, 218, 0, 2, 14, 255, 0, 15, 255, 208]
   const end = [255, 217]
   const original = Buffer.from([...start, ...scan, ...scan, ...end])
@@ -64,6 +132,17 @@ test('JPEG removes APP and comments across scans, preserves escaped pixel data a
   expect(stripExif(tagged)).toEqual(original)
   assertZeroGPS(original)
   expect(() => stripExif([255, 216, 255, 225, 255, 255])).toThrow()
+  for (const marker of [0xc0, 0xc1, 0xc2]) {
+    const frame = Buffer.from(original)
+    frame[3] = marker
+    frame.writeUInt16BE(10000, 7)
+    frame.writeUInt16BE(8000, 9)
+    assertZeroGPS(frame)
+    for (const width of [0, 8001]) {
+      frame.writeUInt16BE(width, 9)
+      expect(() => stripExif(frame)).toThrow()
+    }
+  }
 })
 
 test('narrator and prose checks reject mixed voice, punctuation, research terms and stock phrases', () => {
@@ -77,7 +156,7 @@ test('narrator and prose checks reject mixed voice, punctuation, research terms 
   for (const voice of ['chronicle', 'personal']) checkProse(redact(demo), voice)
 })
 
-test('GEDCOM is connected, redacted and round-trips through the 5.5.1 subset', () => {
+test('GEDCOM links are reciprocal, redacted and round-trip through the 5.5.1 subset', () => {
   const text = exportGedcom(demo)
   expect(text).toContain('1 NAME Eva /Álvarez/\r\n')
   expect(text.match(/1 NAME Living\r\n1 SEX U/g)).toHaveLength(2)
@@ -121,4 +200,28 @@ test('import treats missing death evidence and approximate dates as private', ()
   expect(fromGedcom(text.replace('2 DATE 2014', '2 DATE ABT 2014')).people[0].living).toBe(true)
   expect(() => fromGedcom(text.replace('5.5.1', '7.0'))).toThrow()
   expect(() => fromGedcom(text.replace('1 CHIL @I1@', '1 CHIL @I999@'))).toThrow()
+})
+
+test('GEDCOM requires a real calendar date or one unambiguous declaration of death', () => {
+  const person = event => fromGedcom(`0 HEAD\n1 GEDC\n2 VERS 5.5.1\n0 @I1@ INDI\n1 NAME Sample\n1 ${event}\n0 TRLR\n`).people[0]
+  for (const date of ['99 XYZ 2014', '1 XYZ 2014', '00 JAN 2014', '31 APR 2014', '29 FEB 1900', '0000']) {
+    expect(person(`DEAT\n2 DATE ${date}`).living).toBe(true)
+  }
+  for (const event of ['DEAT N\n2 DATE 2014', 'DEAT Y\n1 DEAT', 'DEAT\n2 DATE 2014\n1 DEAT Y', 'DEAT\n1 DEAT\n2 DATE 2014']) {
+    expect(person(event).living).toBe(true)
+    expect(person(event).died).toBeUndefined()
+  }
+  expect(person('DEAT Y').living).toBe(false)
+  expect(person('DEAT\n2 DATE 29 FEB 2000').died).toBe(2000)
+  expect(person('DEAT\n2 DATE 31 DEC 0099').died).toBe(99)
+})
+
+test('GEDCOM pads early years and measures names in Unicode code points', () => {
+  const source = { title: 'Early', people: [{ id: 'a', name: '𠮷'.repeat(120), living: false, born: 2, died: 99 }] }
+  const ged = exportGedcom(source)
+  expect(ged).toContain('2 DATE 0002')
+  expect(ged).toContain('2 DATE 0099')
+  expect(exportGedcom(fromGedcom(ged))).toBe(ged)
+  source.people[0].name += '𠮷'
+  expect(() => exportGedcom(source)).toThrow(/name/)
 })

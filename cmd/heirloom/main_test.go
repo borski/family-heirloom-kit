@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 func command(t *testing.T, args ...string) {
@@ -45,8 +46,8 @@ func privateMode(t *testing.T, name string) {
 func TestCommandFeedback(t *testing.T) {
 	t.Chdir(t.TempDir())
 	for _, tc := range []struct{ args, message string }{
-		{"version", "heirloom v0.2.0"},
-		{"--version", "heirloom v0.2.0"},
+		{"version", "heirloom v0.2.2"},
+		{"--version", "heirloom v0.2.2"},
 		{"init family", "Initialized project in family"},
 		{"dossier init memorial", "Initialized dossier in memorial"},
 	} {
@@ -153,6 +154,31 @@ func TestEndToEnd(t *testing.T) {
 	if !bytes.HasPrefix(pdf, []byte("%PDF-")) || bytes.Count(pdf, []byte("/MediaBox [0 0 612 792]")) != 14 {
 		t.Fatal("wrong paper size or page count")
 	}
+	if err := os.Rename("dist/book.html", "saved.html"); err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"verify"}, io.Discard); err == nil || !strings.Contains(err.Error(), "book.html") {
+		t.Fatal("verified an orphan PDF", err)
+	}
+	if err := os.Rename("saved.html", "dist/book.html"); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"archive.json", "dist/book.html"} {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		newer := time.Now().Add(time.Minute)
+		if err := os.Chtimes(path, newer, newer); err != nil {
+			t.Fatal(err)
+		}
+		if err := run([]string{"verify"}, io.Discard); err == nil || !strings.Contains(err.Error(), "older than") {
+			t.Fatal("verified stale PDF", path, err)
+		}
+		if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
+			t.Fatal(err)
+		}
+	}
 	command(t, "atlas")
 	privateMode(t, "dist/atlas.js")
 	privateMode(t, "dist/atlas.html")
@@ -178,6 +204,74 @@ func TestEndToEnd(t *testing.T) {
 	put(t, page, []byte("Demo Finch"))
 	if run([]string{"build"}, io.Discard) == nil || string(read(t, "dist/index.html")) != custom {
 		t.Fatal("unsafe template replaced the approved output")
+	}
+}
+
+func TestVerifyApprovedProjection(t *testing.T) {
+	t.Chdir(t.TempDir())
+	command(t, "init")
+	const source = `{"title":"Coast","people":[{"id":"a","name":"Public","living":false},{"id":"b","name":"Other","living":false},{"id":"c","name":"Withheld","living":true,"born":2010},{"id":"d","name":"Another","living":true,"born":2023}],"places":[{"name":"Pier","lat":1,"lon":2,"approved":true}],"plates":[{"file":"portrait-a.jpg","role":"scene","caption":"Landing","approved":true}]}`
+	put(t, "archive.json", []byte(source))
+	if err := os.Mkdir("dist", 0755); err != nil {
+		t.Fatal(err)
+	}
+	command(t, "build", "--theme=vilna-press")
+	command(t, "verify")
+	if info, err := os.Stat("dist"); err != nil || info.Mode().Perm() != 0700 {
+		t.Fatal("insecure output directory", err)
+	}
+	if !bytes.Contains(read(t, "dist/globe.js"), []byte("2010")) {
+		t.Fatal("vendor year fixture missing")
+	}
+	// Check each edition in isolation so another gate can't mask a stale page.
+	if err := os.Rename("dist", "saved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir("dist", 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"index.html", "full.html", "atlas.html", "book.html"} {
+		path := "dist/" + name
+		original := read(t, "saved/"+name)
+		put(t, path, original)
+		command(t, "verify")
+		reject := func() {
+			t.Helper()
+			if err := run([]string{"verify"}, io.Discard); err == nil || !strings.Contains(err.Error(), name) {
+				t.Fatalf("verified stale or malformed %s: %v", name, err)
+			}
+		}
+		if name == "index.html" || name == "full.html" {
+			for _, change := range [][2]string{{`id="archive"`, `id="missing"`}, {"application/json", "text/plain"}, {`"name":"Public"`, `"name":"Changed"`}} {
+				put(t, path, bytes.Replace(original, []byte(change[0]), []byte(change[1]), 1))
+				reject()
+			}
+			put(t, path, original)
+		}
+		for _, change := range [][2]string{
+			{`"caption":"Landing","approved":true`, `"caption":"Landing","approved":false`},
+			{`"lon":2,"approved":true`, `"lon":2,"approved":false`},
+			{`"name":"Other"`, `"name":"Other","private":true`},
+		} {
+			if name == "atlas.html" && strings.Contains(change[0], "Other") || name == "book.html" && strings.Contains(change[0], "lon") {
+				continue
+			}
+			put(t, "archive.json", []byte(strings.Replace(source, change[0], change[1], 1)))
+			reject()
+			put(t, "archive.json", []byte(source))
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	command(t, "eject", "templates")
+	put(t, "templates/site/index.html", []byte(`<script type="application/json" id="archive">{}</script>`))
+	if err := run([]string{"build"}, io.Discard); err == nil || !strings.Contains(err.Error(), "approved edition") {
+		t.Fatal("template substituted a different viewer archive", err)
+	}
+	put(t, "templates/site/index.html", []byte(`<script type="application/json" id="archive">{{.Archive}}</script><p>&#50;010</p>`))
+	if err := run([]string{"build"}, io.Discard); err == nil {
+		t.Fatal("encoded private year in generated HTML passed")
 	}
 }
 

@@ -1,3 +1,7 @@
+.cover-plate img { border-radius: 0 }
+.cover-plate img { object-fit: contain }
+.cover-plate img { width: auto }
+.cover-plate img { max-width: 5in }
 .memorial h2 { margin-top: 0 }
 .memorial > p { max-width: none }
 .memorial > p { display: flow-root }

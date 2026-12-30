@@ -1,5 +1,18 @@
 import { validate } from '../lib/archive.mjs'
 
+const months = 'JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC'.split(' ')
+function eventYear(value) {
+  const match = value.match(/^(?:(\d{1,2}) ([A-Z]{3}) )?(\d{4})$/)
+  if (!match) return
+  const year = Number(match[3])
+  if (!year || !match[1]) return year
+  const month = months.indexOf(match[2])
+  const day = Number(match[1])
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+  if (day >= 1 && day <= days[month]) return year
+}
+
 export function fromGedcom(text) {
   const records = new Map()
   let current
@@ -26,10 +39,18 @@ export function fromGedcom(text) {
     if (current.tag === 'INDI') {
       if (level === '1' && tag === 'NAME') current.name ??= value.replaceAll('/', '').trim()
       if (level === '1' && tag === 'SEX') current.sex = ['M', 'F'].includes(value) ? value : 'U'
-      if (level === '1' && tag === 'DEAT') current.confirmed = value === 'Y'
-      if (level === '2' && tag === 'DATE' && /^(?:\d{1,2} [A-Z]{3} )?\d{4}$/.test(value)) {
-        if (event === 'BIRT') current.born = Number(value.slice(-4))
-        if (event === 'DEAT') current.died = Number(value.slice(-4))
+      if (level === '1' && tag === 'DEAT') {
+        if (current.deathSeen || (value !== '' && value !== 'Y')) {
+          event = null
+          delete current.died
+          current.confirmed = false
+        } else current.confirmed = value === 'Y'
+        current.deathSeen = true
+      }
+      if (level === '2' && tag === 'DATE') {
+        const year = eventYear(value)
+        if (year && event === 'BIRT') current.born = year
+        if (year && event === 'DEAT') current.died = year
       }
     }
     if (current.tag === 'FAM' && level === '1') {

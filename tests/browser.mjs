@@ -71,6 +71,8 @@ function exercise() {
       document.body.dataset.result = 'pass'
       return
     }
+    check(safe(`"'<>&`) === '&quot\x3b&#39\x3b&lt\x3b&gt\x3b&amp\x3b', 'safe HTML and attribute text')
+    check($('nav a[href="#kin"]') && $('#kin'), 'multi-person navigation')
     check(document.querySelectorAll('.horizon').length === 12, 'dates')
     checkFan(10)
     check(!$('#page').textContent.includes('Demo Finch'), 'privacy')
@@ -115,6 +117,10 @@ function exercise() {
       $('.fan').outerHTML = fan()
       checkFan([0, 6, 126][width])
     }
+    people.splice(1)
+    current = people[0].id
+    render()
+    check(!$('#kin') && !$('nav a[href="#kin"]'), 'single-person navigation')
     document.body.dataset.result = 'pass'
   } catch (error) {
     document.body.dataset.result = error.message

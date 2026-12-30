@@ -2,6 +2,7 @@ package publish
 
 import (
 	"bytes"
+	"encoding/json"
 	"html/template"
 	"strings"
 	"testing"
@@ -9,6 +10,64 @@ import (
 	kit "github.com/borski/family-heirloom-kit"
 	"github.com/borski/family-heirloom-kit/internal/assets"
 )
+
+func TestMemorialCover(t *testing.T) {
+	data, err := kit.Defaults.ReadFile("examples/demo-dossier/dossier.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var input map[string]any
+	if err := json.Unmarshal(data, &input); err != nil {
+		t.Fatal(err)
+	}
+	source := input["archive"].(map[string]any)
+	plates := source["plates"].([]any)
+	source["plates"] = []any{}
+	empty, err := json.Marshal(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range [][]byte{empty, bytes.Replace(data, []byte(`"approved": true`), []byte(`"approved": false`), len(plates))} {
+		if _, _, err := readMemorial(invalid, "en"); err == nil || !strings.Contains(err.Error(), "cover plate") {
+			t.Fatal("accepted an empty or unapproved plate collection", err)
+		}
+	}
+	l, err := assets.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	r := renderer{Loader: l, theme: "classic-folio", templates: map[string]*template.Template{}}
+	for _, role := range []string{"portrait", "scene", "scan", "chart"} {
+		changed := bytes.Replace(data, []byte(`"role": "portrait"`), []byte(`"role": "`+role+`"`), 1)
+		a, edition, err := readMemorial(changed, "en")
+		if err != nil {
+			t.Fatal(role, err)
+		}
+		a.Plates[0].Src = "data:image/jpeg\x3bbase64,YQ=="
+		doc, err := r.memorial(a, edition, "en")
+		cover, _, _ := strings.Cut(string(doc), "</article>")
+		if err != nil || !strings.Contains(cover, a.Plates[0].Src) || !strings.Contains(cover, a.Plates[0].Caption.EN) {
+			t.Fatal("missing cover image", role, err)
+		}
+		if role != "portrait" {
+			book, err := r.book(a)
+			first, _, _ := strings.Cut(string(book), "</article>")
+			if err != nil || strings.Contains(first, a.Plates[0].Src) || !strings.Contains(cover, `class="cover-plate"`) {
+				t.Fatal("family and memorial covers must use different selections", role, err)
+			}
+		}
+	}
+}
+
+func TestOnlyEncodedPixelsAreOmittedFromTextChecks(t *testing.T) {
+	const before = `<img src="data:image/png` + "\x3bbase64,"
+	const after = `" alt="2023"><img src="data:image/jpeg` + "\x3bbase64," + `not a photo"><img src="external">`
+	in, want := before+"2010"+after, before+after
+	if got := string(withoutPixels([]byte(in))); got != want {
+		t.Fatal("lost an attribute, external link or malformed image", got)
+	}
+}
 
 func TestReviewedMemorial(t *testing.T) {
 	data, err := kit.Defaults.ReadFile("examples/demo-dossier/dossier.json")

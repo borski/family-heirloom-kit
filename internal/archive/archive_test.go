@@ -69,6 +69,46 @@ func TestRecursiveRedaction(t *testing.T) {
 	}
 }
 
+func TestRedactionIntervalsAndScripts(t *testing.T) {
+	a, err := Read([]byte(`{
+		"title":"Priv Riva [private] abcdefghi ababa xA.Bz A.B",
+		"privateTerms":["name","Priv","Riva","abcdef","defghi","abab","baba","A.B","王小明","김민준","かな","アキ","สม"],
+		"people":[{"id":"a","name":"Public","living":false,"bio":"在王小明家 김민준의 本かな子 本アキ子 คนสมชาย"}]
+	}`))
+	if err != nil || a.Verify() != nil {
+		t.Fatal("failed to preserve structural fields and markers", err)
+	}
+	if a.Title.EN != "[private] [private] [private] [private] [private] xA.Bz [private]" ||
+		a.People[0].Bio.EN != "在[private]家 [private]의 本[private]子 本[private]子 คน[private]ชาย" {
+		t.Fatal("bad redaction", a.Title.EN, a.People[0].Bio.EN)
+	}
+	for _, text := range []string{"王小明家", "김민준의", "本かな子", "本アキ子", "คนสมชาย", "[private] Riva", "Priv", "A.B"} {
+		if a.Check(text) == nil {
+			t.Error("missed private text", text)
+		}
+	}
+}
+
+func TestWithheldSubjectsAndPrivateDeathYears(t *testing.T) {
+	a, err := Read([]byte(`{
+		"title":"1981 2002 North Dock The blue door Signpost Hidden ink Secreto",
+		"people":[{"id":"a","living":false,"name":"Public","born":1981},
+			{"id":"b","living":false,"private":true,"name":"Hidden","born":1981,"died":2002},
+			{"id":"c","living":true,"name":"Child"}],
+		"places":[{"name":"North Dock","note":"The blue door","lat":1,"lon":2,"approved":true,"subjects":["b"]}],
+		"plates":[{"file":"note.png","approved":true,"subjects":["c"],"caption":"Signpost",
+			"boxes":[{"rect":[0,0,10,10],"text":{"en":"Hidden ink","es":"Secreto"}}]}]
+	}`))
+	if err != nil || a.Verify() != nil || len(a.Places)+len(a.Plates) != 0 || a.Title.EN != "1981"+strings.Repeat(" [private]", 6) {
+		t.Fatal("withheld subjects or private years escaped", err, a.Title)
+	}
+	for _, text := range []string{"2002", "North Dock", "The blue door", "Signpost", "Hidden ink", "Secreto"} {
+		if a.Check(text) == nil {
+			t.Error("missed withheld text", text)
+		}
+	}
+}
+
 func TestSpousesAndChapters(t *testing.T) {
 	data := []byte(`{"title":"Household","people":[{"id":"a","name":"Eve Vera","living":false,"spouses":["b"]},{"id":"b","name":"Ben Lake","living":false,"spouses":["a"]}],"chapters":[{"id":"one","title":"Home","body":"The landing."}]}`)
 	a, err := Read(data)
@@ -180,7 +220,7 @@ func TestGEDCOMRoundTrip(t *testing.T) {
 	if _, err := a.GEDCOM(); err != nil {
 		t.Fatal("valid early-research unlinked deceased lead rejected:", err)
 	}
-	if err := connected("0 @I1@ INDI\r\n1 FAMS @F1@\r\n0 @F1@ FAM\r\n0 TRLR\r\n"); err == nil {
+	if err := reciprocal("0 @I1@ INDI\r\n1 FAMS @F1@\r\n0 @F1@ FAM\r\n0 TRLR\r\n"); err == nil {
 		t.Fatal("nonreciprocal family reference accepted")
 	}
 }
@@ -202,5 +242,51 @@ func TestVault(t *testing.T) {
 	a, err := Read(data)
 	if err != nil || len(a.People) != 2 || !a.People[1].Living || a.People[0].Died != 1890 || a.People[1].Parents[0] != "p1" {
 		t.Fatal("vault did not preserve links or life status", err)
+	}
+}
+
+func TestVaultExcludesHeadingsAndAmbiguousFields(t *testing.T) {
+	dir := t.TempDir()
+	load := func(fields string) ([]byte, error) {
+		t.Helper()
+		note := "---\ntype: person\nliving: false\n" + fields + "\n---\n# Private heading\nPrivate body"
+		if err := os.WriteFile(filepath.Join(dir, "a.md"), []byte(note), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return ImportVault(dir)
+	}
+	data, err := load("born: 0099")
+	if err != nil || bytes.Contains(data, []byte("Private")) || !bytes.Contains(data, []byte("Unknown")) {
+		t.Fatal("imported a body heading", err)
+	}
+	for _, field := range []string{"living: true", "name: One\nname: Two", "born: 1e3", "died: +2014", "born: 0x10", "born: 1.0"} {
+		if _, err := load(field); err == nil {
+			t.Fatal("accepted ambiguous front matter", field)
+		}
+	}
+}
+
+func TestImportDeathEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		event  string
+		living bool
+	}{
+		{"DEAT\n2 DATE 99 XYZ 2014", true}, {"DEAT\n2 DATE 1 XYZ 2014", true},
+		{"DEAT\n2 DATE 00 JAN 2014", true}, {"DEAT\n2 DATE 31 APR 2014", true},
+		{"DEAT\n2 DATE 29 FEB 1900", true}, {"DEAT\n2 DATE 0000", true},
+		{"DEAT\n2 DATE 29 FEB 2000", false}, {"DEAT\n2 DATE 31 DEC 0099", false},
+		{"DEAT Y", false}, {"DEAT N\n2 DATE 2014", true},
+		{"DEAT Y\n1 DEAT", true}, {"DEAT\n2 DATE 2014\n1 DEAT Y", true},
+		{"DEAT\n1 DEAT\n2 DATE 2014", true},
+	} {
+		in := "0 HEAD\n1 GEDC\n2 VERS 5.5.1\n0 @I1@ INDI\n1 NAME Sample\n1 " + tc.event + "\n0 TRLR\n"
+		data, err := ImportGEDCOM([]byte(in))
+		if err != nil {
+			t.Fatal(tc.event, err)
+		}
+		a, err := Read(data)
+		if err != nil || a.People[0].Living != tc.living || tc.living && bytes.Contains(data, []byte(`"died"`)) {
+			t.Error("incorrect death evidence", tc.event, err)
+		}
 	}
 }

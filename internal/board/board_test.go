@@ -2,11 +2,34 @@ package board
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
 )
+
+func TestBoardPermissions(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "board.sqlite")
+	if err := os.Chmod(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	db, err := open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for file, mode := range map[string]os.FileMode{dir: 0700, path: 0600, path + "-wal": 0600, path + "-shm": 0600} {
+		if info, err := os.Stat(file); err != nil || info.Mode().Perm() != mode {
+			t.Error("insecure board file", file, info, err)
+		}
+	}
+}
 
 func TestConcurrentBoard(t *testing.T) {
 	dir := t.TempDir()

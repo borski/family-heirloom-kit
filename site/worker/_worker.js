@@ -1,13 +1,14 @@
 const encoder = new TextEncoder()
 const limit = 5 * 1024 * 1024
+const security = {
+  'Cache-Control': 'private, no-store',
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'Strict-Transport-Security': 'max-age=63072000\x3b includeSubDomains'
+}
 
 function reply(status, text, headers = {}) {
-  return new Response(text, { status, headers: {
-    'Cache-Control': 'private, no-store',
-    'X-Content-Type-Options': 'nosniff',
-    'Referrer-Policy': 'no-referrer',
-    ...headers
-  } })
+  return new Response(text, { status, headers: { ...security, ...headers } })
 }
 
 async function authenticated(request, secret) {
@@ -24,9 +25,22 @@ async function authenticated(request, secret) {
   return crypto.subtle.verify('HMAC', key, signature, encoder.encode(credentials))
 }
 
+async function atCapacity(store) {
+  let count = 0
+  let cursor
+  do {
+    const page = await store.list({ prefix: 'pending/', limit: 200, cursor })
+    count += page.keys.length
+    if (count >= 200) return true
+    if (page.list_complete) return false
+    if (!page.cursor || page.cursor === cursor) throw new Error('Incomplete quarantine listing')
+    cursor = page.cursor
+  } while (cursor)
+}
+
 async function quarantine(request, env, origin) {
   if (request.method !== 'POST') return reply(405, 'POST required')
-  if (!env.QUARANTINE?.put) return reply(503, 'Intake unavailable')
+  if (!env.QUARANTINE?.put || !env.QUARANTINE.list) return reply(503, 'Intake unavailable')
   if (request.headers.get('Origin') !== origin || request.headers.get('X-Owner-Consent') !== 'yes') {
     return reply(403, 'Same origin and owner consent required')
   }
@@ -46,7 +60,14 @@ async function quarantine(request, env, origin) {
   if (offset !== size) return reply(400, 'Incomplete upload')
   if (type === 'image/jpeg' && !(bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255)) return reply(415, 'Expected JPEG')
   if (type === 'image/png' && ![137, 80, 78, 71, 13, 10, 26, 10].every((n, i) => bytes[i] === n)) return reply(415, 'Expected PNG')
-  if (type === 'text/plain' && !new TextDecoder().decode(bytes).trim()) return reply(400, 'Empty story')
+  if (type === 'text/plain') {
+    try {
+      if (bytes.includes(0) || !new TextDecoder('utf-8', { fatal: true }).decode(bytes).trim()) return reply(400, 'Invalid story')
+    } catch {
+      return reply(400, 'Invalid UTF-8')
+    }
+  }
+  if (await atCapacity(env.QUARANTINE)) return reply(429, 'Review pending contributions before adding more')
   await env.QUARANTINE.put(`pending/${crypto.randomUUID()}`, bytes.buffer, {
     metadata: { type, ownerConsent: true }, expirationTtl: 30 * 86400
   })
@@ -64,16 +85,17 @@ export default {
       }
       if (url.pathname === '/upload') return await quarantine(request, env, url.origin)
       if (!['GET', 'HEAD'].includes(request.method)) return reply(405, 'Read only')
+      if (env.EXPOSE_FULL_TREE !== 'true' && /\/(?:full(?:\.html)?|family\.ged)\/*$/i.test(decodeURIComponent(url.pathname))) {
+        return reply(404, 'Not found')
+      }
       const headers = new Headers(request.headers)
       headers.delete('Authorization')
       headers.delete('Cookie')
       const asset = await env.ASSETS.fetch(new Request(request.url, { method: request.method, headers }))
       const result = new Response(asset.body, asset)
-      result.headers.set('Cache-Control', 'private, no-store')
-      result.headers.set('Referrer-Policy', 'no-referrer')
-      result.headers.set('X-Content-Type-Options', 'nosniff')
+      for (const [name, value] of Object.entries(security)) result.headers.set(name, value)
       result.headers.set('Content-Security-Policy', [
-        "default-src 'self'", "img-src 'self' data:" + (url.pathname.endsWith('/atlas.html') ? ' https://server.arcgisonline.com' : ''), "style-src 'self' 'unsafe-inline'",
+        "default-src 'self'", "img-src 'self' data:" + (/\/atlas(?:\.html)?$/.test(url.pathname) ? ' https://server.arcgisonline.com' : ''), "style-src 'self' 'unsafe-inline'",
         "object-src 'none'", "base-uri 'none'", "frame-ancestors 'none'"
       ].join('\x3b '))
       return result

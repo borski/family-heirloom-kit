@@ -1,5 +1,6 @@
-import { existsSync, readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 export function auditHTML(html) {
@@ -19,14 +20,21 @@ export function auditHTML(html) {
 }
 
 export function chrome(args) {
-  const executable = process.env.CHROME_BIN || ['chromium', 'chromium-browser', 'google-chrome'].map(x => Bun.which(x)).find(Boolean)
-    || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+  const configured = process.env.CHROME_BIN
+  const executable = configured ? Bun.which(configured) || configured :
+    ['chromium', 'chromium-browser', 'google-chrome'].map(x => Bun.which(x)).find(Boolean)
+      || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
   if (!existsSync(executable)) throw new Error('Set CHROME_BIN to a Chromium executable')
-  const result = Bun.spawnSync([executable, '--headless', '--disable-background-networking', '--disable-sync',
-    '--no-first-run', '--disable-extensions', '--use-mock-keychain', '--password-store=basic',
-    '--host-resolver-rules=MAP * ~NOTFOUND', ...args], { timeout: 45000, maxBuffer: 64 * 1024 * 1024 })
-  if (result.exitCode !== 0) throw new Error('Chromium could not complete the print check')
-  return result.stdout.toString()
+  const profile = mkdtempSync(join(tmpdir(), 'heirloom-print-'))
+  try {
+    const result = Bun.spawnSync([executable, '--headless', '--disable-background-networking', '--disable-sync',
+      '--no-first-run', '--disable-extensions', '--use-mock-keychain', '--password-store=basic',
+      '--host-resolver-rules=MAP * ~NOTFOUND', `--user-data-dir=${profile}`, ...args], { timeout: 45000, maxBuffer: 64 * 1024 * 1024 })
+    if (result.exitCode !== 0) throw new Error('Chromium could not complete the print check')
+    return result.stdout.toString()
+  } finally {
+    rmSync(profile, { recursive: true, force: true })
+  }
 }
 
 export function auditLayout(path) {
