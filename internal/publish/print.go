@@ -28,14 +28,16 @@ var heading = regexp.MustCompile(`(?is)<h[12]\b[^>]*>(.*?)</h[12]\s*>`)
 var image = regexp.MustCompile(`<img\b[^>]*>`)
 var preset = regexp.MustCompile(`(?i)data-checked\s*=`)
 var measuredBody = regexp.MustCompile(`<body\b[^>]*\sdata-checked="([0-9]+)"`)
+var letterSize = regexp.MustCompile(`(?i)@page\s*\{\s*size\s*:\s*letter\b`)
+var pageBreak = regexp.MustCompile(`\.sheet\s*\{\s*break-after\s*:\s*page\b`)
 
 func auditHTML(data []byte, expected int) error {
 	if preset.Match(data) {
 		return errors.New("book must not contain a preset layout result")
 	}
 	pages := sheet.FindAllSubmatch(data, -1)
-	if len(pages) != expected || !bytes.Contains(data, []byte("@page { size: letter }")) ||
-		!bytes.Contains(data, []byte(".sheet { break-after: page }")) || !bytes.Contains(data, []byte("height: 11in")) ||
+	if len(pages) != expected || !letterSize.Match(data) ||
+		!pageBreak.Match(data) || !bytes.Contains(data, []byte("height: 11in")) ||
 		!bytes.Contains(data, []byte("width: 8.5in")) || !bytes.Contains(data, []byte("@page { margin: 0 }")) {
 		return errors.New("missing US Letter geometry, page or page break")
 	}

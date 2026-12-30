@@ -28,6 +28,49 @@ func TestInitConflictPreservesDirectory(t *testing.T) {
 	}
 }
 
+func TestInitRollsBackOnlyNewEntriesAndCanRetry(t *testing.T) {
+	dir := t.TempDir()
+	l, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	if err := l.Chmod(".", 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Mkdir("docs", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.WriteFile("docs/keep", []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// The destinations pass preflight, but creating the final subtree
+	// hits a link after the archive and screenshots have been written.
+	if err := l.Symlink("docs", "swarm"); err != nil {
+		t.Fatal(err)
+	}
+	if Init(dir) == nil {
+		t.Fatal("initialized through a linked directory")
+	}
+	if info, err := l.Stat("."); err != nil || info.Mode().Perm() != 0755 {
+		t.Fatal("changed the existing directory on failure", err)
+	}
+	if data, err := l.ReadFile("docs/keep"); err != nil || string(data) != "original" {
+		t.Fatal("lost unrelated file", err)
+	}
+	for _, name := range []string{".gitignore", "archive.json", "case", "docs/screenshots", "docs/SIGNUP-GUIDE.md"} {
+		if _, err := l.Lstat(name); !os.IsNotExist(err) {
+			t.Fatal("left partial output", name, err)
+		}
+	}
+	if err := l.Remove("swarm"); err != nil {
+		t.Fatal("lost pre-existing link", err)
+	}
+	if err := Init(dir); err != nil {
+		t.Fatal("could not retry initialization", err)
+	}
+}
+
 func TestOverridesRejectLinksAndPipes(t *testing.T) {
 	dir := t.TempDir()
 	l, err := Open(dir)

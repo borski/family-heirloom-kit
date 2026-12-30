@@ -84,6 +84,25 @@ func TestStrip(t *testing.T) {
 	}
 }
 
+func TestPNGAncillaryNamesRequireFourASCIILetters(t *testing.T) {
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
+		t.Fatal(err)
+	}
+	plate := buf.Bytes()
+	tag := func(kind string) []byte {
+		return bytes.Join([][]byte{plate[:33], pngChunk(kind, nil), plate[33:]}, nil)
+	}
+	if clean, err := Strip(tag("aaZZ")); err != nil || !bytes.Equal(plate, clean) {
+		t.Fatal("rejected valid private ancillary chunk", err)
+	}
+	for _, kind := range []string{"0ABC", "a0BC", "ab_C", "abc\x80", "a\x00bc"} {
+		if _, err := Strip(tag(kind)); err == nil {
+			t.Fatalf("accepted malformed chunk %q", kind)
+		}
+	}
+}
+
 func TestJPEGConsumesExactlyTheScan(t *testing.T) {
 	var buf bytes.Buffer
 	if err := jpeg.Encode(&buf, image.NewGray(image.Rect(0, 0, 17, 13)), nil); err != nil {

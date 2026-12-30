@@ -72,8 +72,8 @@ func checkBinding(t *testing.T, pdf bool) {
 func TestCommandFeedback(t *testing.T) {
 	t.Chdir(t.TempDir())
 	for _, tc := range []struct{ args, message string }{
-		{"version", "heirloom v0.2.7"},
-		{"--version", "heirloom v0.2.7"},
+		{"version", "heirloom v0.2.8"},
+		{"--version", "heirloom v0.2.8"},
 		{"init family", "Initialized project in family"},
 		{"dossier init memorial", "Initialized dossier in memorial"},
 	} {
@@ -83,7 +83,8 @@ func TestCommandFeedback(t *testing.T) {
 		}
 	}
 	var help bytes.Buffer
-	if err := run([]string{"dossier", "build", "--help"}, &help); err != nil || !strings.Contains(help.String(), "-lang") {
+	if err := run([]string{"dossier", "build", "--help"}, &help); err != nil ||
+		!strings.Contains(help.String(), "-lang CODE") || !strings.Contains(usage, "--lang=CODE") {
 		t.Fatal("dossier help failed", err, help.String())
 	}
 	for _, line := range strings.Split(usage, "\n")[1:] {
@@ -185,6 +186,29 @@ func TestStockEditionWithCommonPrivateNames(t *testing.T) {
 	put(t, css, append(read(t, css), '\n'))
 	if err := run([]string{"build"}, io.Discard); err == nil || !strings.Contains(err.Error(), "private text") {
 		t.Fatal("modified stylesheet skipped privacy checks", err)
+	}
+}
+
+func TestStockStructuralValuesDoNotExemptCustomText(t *testing.T) {
+	t.Chdir(t.TempDir())
+	put(t, "archive.json", []byte(`{"title":"House","privateTerms":["Living","Page"],"people":[
+		{"id":"a","name":"First","living":false,"sex":"F","bio":"Living at the Page house."},
+		{"id":"b","name":"Second","living":false,"sex":"M"},
+		{"id":"c","name":"Example Alias","living":true,"aliases":["U","F","M"]}]}`))
+	command(t, "build")
+	command(t, "verify")
+	if !bytes.Contains(read(t, "dist/full.html"), []byte(`"name":"Living","living":true`)) ||
+		!bytes.Contains(read(t, "dist/index.html"), []byte("[private] at the [private] house.")) ||
+		!bytes.Contains(read(t, "dist/family.ged"), []byte("1 NAME Living\r\n1 SEX U")) {
+		t.Fatal("missing generated placeholder or exposed private text")
+	}
+	command(t, "eject", "site/index.html")
+	stock := read(t, "site/index.html")
+	for _, extra := range []string{`<p>Living</p>`, `<p title="Page">Text</p>`, `<div id="page"></div>`, `<p>Page</p>`} {
+		put(t, "site/index.html", bytes.Replace(stock, []byte("</body>"), []byte(extra+"</body>"), 1))
+		if err := run([]string{"build"}, io.Discard); err == nil || !strings.Contains(err.Error(), "private text") {
+			t.Fatal("skipped custom markup", extra, err)
+		}
 	}
 }
 
@@ -472,6 +496,51 @@ func TestImportDoesNotOverwrite(t *testing.T) {
 	}
 	command(t, "build")
 	command(t, "verify")
+}
+
+func TestImportRefusesDirectEditorChanges(t *testing.T) {
+	for _, initial := range []string{"absent", "demo", "removed"} {
+		t.Run(initial, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			const target = "archive.json"
+			if initial != "absent" {
+				command(t, "init")
+			}
+			edited := []byte(`{"title":"Edited"}`)
+			if initial == "demo" {
+				// Even a same-size edit invalidates the pre-import digest.
+				edited = read(t, target)
+				edited[0] = ' '
+			}
+			err := importDraft(func() ([]byte, error) {
+				if initial == "removed" {
+					if err := os.Remove(target); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					put(t, target, edited)
+				}
+				return []byte("draft"), nil
+			})
+			if err == nil || !strings.Contains(err.Error(), "archive.json") {
+				t.Fatal("ignored a concurrent editor", err)
+			}
+			if initial == "removed" {
+				if _, err := os.Lstat(target); !os.IsNotExist(err) {
+					t.Fatal("recreated a deleted archive", err)
+				}
+			} else if !bytes.Equal(read(t, target), edited) {
+				t.Fatal("overwrote a direct edit")
+			}
+			if files, err := filepath.Glob(".checks-write-*"); err != nil || len(files) != 0 {
+				t.Fatal("left a staged import behind", err)
+			}
+		})
+	}
+	t.Chdir(t.TempDir())
+	put(t, "input.ged", []byte("0 HEAD\n1 GEDC\n2 VERS 5.5.1\n0 @I@ INDI\n1 NAME Sample\n1 DEAT Y\n0 TRLR\n"))
+	command(t, "import", "gedcom", "input.ged")
+	privateMode(t, "archive.json")
 }
 
 func TestBookBindingChecksSourceAndHTML(t *testing.T) {

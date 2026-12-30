@@ -105,6 +105,11 @@ func stripPNG(data []byte, pixels *bytes.Buffer) []byte {
 			if chunk[4] < 'a' || chunk[4] > 'z' {
 				return nil
 			}
+			for _, c := range chunk[5:8] {
+				if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z') {
+					return nil
+				}
+			}
 			chunk = nil
 		}
 		out = append(out, chunk...)

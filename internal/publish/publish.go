@@ -158,6 +158,11 @@ func withoutURLs(data []byte, approved map[string]bool, scheme *regexp.Regexp) (
 	}
 }
 
+// Only the stock mount immediately before the verified viewer island has
+// a structural "page" ID. Don't exempt arbitrary ID or title attributes.
+const viewerMount = `<body><div id="page"><a href="book.html">Read the book without JavaScript</a></div>
+<script type="application/json" id="archive">`
+
 func viewerIsland(data []byte) (payload, rest []byte, err error) {
 	invalid := errors.New("expected one complete viewer JSON island")
 	z := htmltoken.NewTokenizer(bytes.NewReader(data))
@@ -171,8 +176,13 @@ func viewerIsland(data []byte) (payload, rest []byte, err error) {
 			if z.Err() != io.EOF || start == 0 || end == 0 {
 				return nil, nil, invalid
 			}
-			// Preserve both tags, including every attribute, for the leak scan.
-			return bytes.TrimSpace(data[start:end]), bytes.Join([][]byte{data[:start], data[end:]}, nil), nil
+			// Preserve both script tags, including every attribute, for the leak scan.
+			prefix := data[:start]
+			if bytes.HasSuffix(prefix, []byte(viewerMount)) {
+				prefix = bytes.Join([][]byte{prefix[:start-len(viewerMount)],
+					[]byte(strings.Replace(viewerMount, ` id="page"`, "", 1))}, nil)
+			}
+			return bytes.TrimSpace(data[start:end]), bytes.Join([][]byte{prefix, data[end:]}, nil), nil
 		case htmltoken.StartTagToken, htmltoken.SelfClosingTagToken:
 			if kind == htmltoken.SelfClosingTagToken {
 				z.NextIsNotRawText()
@@ -217,8 +227,21 @@ func viewerIsland(data []byte) (payload, rest []byte, err error) {
 	}
 }
 
-// Decode markup only outside raw-text elements. Keep their attributes, and
-// join text nodes so inline markup can't interrupt a private name.
+type textProjection struct {
+	strings.Builder
+	boundary bool
+}
+
+func (p *textProjection) add(text string) {
+	if p.boundary && p.Len() > 0 {
+		p.WriteByte('\n')
+	}
+	p.boundary = false
+	p.WriteString(text)
+}
+
+// Inspect both the complete text and what remains with hidden subtrees
+// omitted. Neither hidden text nor inline markup may split a private name.
 func checkMarkup(a archive.Archive, data []byte, approved map[string]bool) error {
 	// The tree builder understands foreign content. A bare tokenizer treats
 	// an SVG script or title as HTML raw text and can miss later text nodes.
@@ -226,28 +249,29 @@ func checkMarkup(a archive.Archive, data []byte, approved map[string]bool) error
 	if err != nil {
 		return err
 	}
-	var visible strings.Builder
-	var boundary bool
-	var visit func(*htmltoken.Node) error
-	visit = func(node *htmltoken.Node) error {
+	var all, visible textProjection
+	var visit func(*htmltoken.Node, bool) error
+	visit = func(node *htmltoken.Node, hidden bool) error {
 		block := false
 		switch node.Type {
 		case htmltoken.TextNode:
 			if node.Parent.Data == "script" || node.Parent.Data == "style" {
 				return nil
 			}
-			if boundary && visible.Len() > 0 {
-				visible.WriteByte('\n')
+			all.add(node.Data)
+			if !hidden {
+				visible.add(node.Data)
 			}
-			boundary = false
-			visible.WriteString(node.Data)
 		case htmltoken.ElementNode:
 			switch node.Data {
-			case "a", "abbr", "b", "bdi", "bdo", "cite", "code", "data", "del", "dfn", "em", "i", "ins",
-				"kbd", "mark", "q", "rp", "rt", "ruby", "s", "samp", "small", "span", "strong", "sub",
-				"sup", "time", "u", "var", "wbr", "tspan":
+			case "script", "style", "template":
+				// These don't interrupt adjacent rendered text either.
+				block, hidden = true, true
+			case "a", "abbr", "b", "bdi", "bdo", "button", "cite", "code", "data", "del", "dfn", "em", "i", "ins",
+				"kbd", "label", "mark", "meter", "output", "progress", "q", "rp", "rt", "ruby", "s", "samp",
+				"small", "span", "strong", "sub", "sup", "time", "u", "var", "wbr", "tspan":
 			default:
-				block, boundary = true, true
+				block = true
 			}
 			if node.Data == "style" {
 				var css strings.Builder
@@ -262,6 +286,8 @@ func checkMarkup(a archive.Archive, data []byte, approved map[string]bool) error
 			}
 			for _, attr := range node.Attr {
 				switch strings.ToLower(attr.Key) {
+				case "hidden":
+					hidden = true
 				case "srcdoc":
 					return errors.New("srcdoc is not allowed")
 				case "style", "fill", "stroke", "filter", "clip-path", "mask", "cursor", "marker-start", "marker-mid", "marker-end":
@@ -276,17 +302,24 @@ func checkMarkup(a archive.Archive, data []byte, approved map[string]bool) error
 				}
 			}
 		}
+		boundary := func() {
+			if block {
+				all.boundary = true
+				if !hidden {
+					visible.boundary = true
+				}
+			}
+		}
+		boundary()
 		for child := range node.ChildNodes() {
-			if err := visit(child); err != nil {
+			if err := visit(child, hidden); err != nil {
 				return err
 			}
 		}
-		if block {
-			boundary = true
-		}
+		boundary()
 		return nil
 	}
-	if err := visit(doc); err != nil {
+	if err := visit(doc, false); err != nil {
 		return err
 	}
 	// Also inspect the original markup, including comments and attributes
@@ -345,10 +378,16 @@ func checkMarkup(a archive.Archive, data []byte, approved map[string]bool) error
 	if err := a.Check(string(decoded)); err != nil {
 		return err
 	}
+	if err := a.Check(all.String()); err != nil {
+		return err
+	}
 	return a.Check(visible.String())
 }
 
 func checkText(a archive.Archive, name string, data []byte) error {
+	if name == "family.ged" {
+		return a.ValidateGEDCOM(data)
+	}
 	if name == "index.html" || name == "full.html" {
 		payload, rest, err := viewerIsland(data)
 		if err != nil {

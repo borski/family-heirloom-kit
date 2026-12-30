@@ -95,6 +95,25 @@ func TestMarkdownContainerReferences(t *testing.T) {
 	}
 }
 
+func TestEscapedLabelsObjectDataAndPoster(t *testing.T) {
+	paths := map[string]bool{"scan.pdf": true}
+	for _, ref := range []string{
+		`[frame\]1]: scan.pdf`, `> - [frame\]2]: <scan.pdf>`, `<object data=scan.pdf></object>`,
+		`<OBJECT title=">" DATA='scan.pdf'>`, `<video poster="scan.pdf"></video>`,
+		`<svg><script/></svg><object data="scan.pdf"></object>`,
+	} {
+		if err := links("log.md", []byte(ref), paths); err != nil {
+			t.Fatal("rejected valid evidence", ref, err)
+		}
+		if links("log.md", bytes.ReplaceAll([]byte(ref), []byte("scan.pdf"), []byte("missing.pdf")), paths) == nil {
+			t.Fatal("skipped evidence link", ref)
+		}
+	}
+	if err := links("log.html", []byte(`<div data="draft"></div><object data="scan&#46;pdf"></object>`), paths); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestManifest(t *testing.T) {
 	root := t.TempDir()
 	put := func(name, text string) {

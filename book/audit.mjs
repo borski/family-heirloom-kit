@@ -7,8 +7,8 @@ import { decodeEntities } from '../gates/redact.mjs'
 export function auditHTML(html) {
   if (/data-checked\s*=/i.test(html)) throw new Error('Book must not contain a preset layout result')
   const sheets = [...html.matchAll(/<article class="sheet">([\s\S]*?)<\/article>/g)]
-  if (!sheets.length || !/@page\s*\{\s*size:\s*letter/i.test(html) ||
-    !/\.sheet\s*\{\s*break-after:\s*page/.test(html) || !html.includes('height: 11in') ||
+  if (!sheets.length || !/@page\s*\{\s*size\s*:\s*letter\b/i.test(html) ||
+    !/\.sheet\s*\{\s*break-after\s*:\s*page\b/.test(html) || !html.includes('height: 11in') ||
     !html.includes('width: 8.5in') || !html.includes('@page { margin: 0 }')) {
     throw new Error('Missing US Letter page geometry or breaks')
   }

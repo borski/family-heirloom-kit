@@ -4,12 +4,32 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/chromedp/cdproto/network"
 )
+
+func TestLoginUsesPrivateDebuggingPipe(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	bin := filepath.Join(dir, "fake-browser")
+	// Record only the local launch flags. Never start a browser or sign in.
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > flags\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CHROME_BIN", bin)
+	if err := Login("https://one.example", &bytes.Buffer{}); err == nil {
+		t.Fatal("unexpected successful login")
+	}
+	flags, err := os.ReadFile("flags")
+	if err != nil || !bytes.Contains(flags, []byte("--remote-debugging-pipe\n")) ||
+		bytes.Contains(flags, []byte("--remote-debugging-port")) || bytes.Contains(flags, []byte("--remote-debugging-address")) {
+		t.Fatal("expected a private debugging pipe, not a listening socket", err)
+	}
+}
 
 func TestConcurrentSavesKeepEverySession(t *testing.T) {
 	t.Chdir(t.TempDir())

@@ -102,6 +102,13 @@ func normalize(text string) string {
 		if unicode.In(r, unicode.Cf, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector) {
 			return -1
 		}
+		// NFKC splits the spacing acute and the double prime.
+		switch r {
+		case '´':
+			return '\''
+		case '″':
+			return '"'
+		}
 		return r
 	}, text))
 }
@@ -109,10 +116,20 @@ func normalize(text string) string {
 // HasText requires a visible value after publication normalization.
 func HasText(text string) bool { return strings.TrimSpace(normalize(text)) != "" }
 
-var punctuation = strings.NewReplacer(
-	"'", "['’‘ʼ′]", "’", "['’‘ʼ′]", "‘", "['’‘ʼ′]", "ʼ", "['’‘ʼ′]", "′", "['’‘ʼ′]",
-	"-", "[-‐‑]", "‐", "[-‐‑]", "‑", "[-‐‑]",
-)
+// Expand the pattern, not the published text. Simple case folding alone
+// doesn't match sharp S to two letters or cover dotted and dotless I.
+var equivalents = func() *strings.Replacer {
+	var pairs []string
+	for _, group := range []string{"'’‘ʼ′`´ʻʽ‛׳ꞌ", `"“”„‟″״«»`, "-‐‑‒\u2013\u2014―−", "iIıİ"} {
+		for _, r := range group {
+			pairs = append(pairs, string(r), "["+group+"]")
+		}
+	}
+	for _, s := range []string{"ss", "SS", "Ss", "sS", "ß", "ẞ"} {
+		pairs = append(pairs, s, "(?:ss|ß)")
+	}
+	return strings.NewReplacer(pairs...)
+}()
 
 func filters(source object, eligible map[string]bool) ([]filter, error) {
 	terms := map[string]bool{}
@@ -162,7 +179,7 @@ func filters(source object, eligible map[string]bool) ([]filter, error) {
 	var rules []filter
 	invalid := errors.New("private term too long or unsupported, shorten it before publication")
 	for term := range terms {
-		if term == "" || term == "Living" {
+		if term == "" {
 			continue
 		}
 		if len(term) > 16*1024 {
@@ -181,7 +198,7 @@ func filters(source object, eligible map[string]bool) ([]filter, error) {
 		}
 		parts := strings.Fields(term)
 		for i := range parts {
-			parts[i] = punctuation.Replace(regexp.QuoteMeta(parts[i]))
+			parts[i] = equivalents.Replace(regexp.QuoteMeta(parts[i]))
 		}
 		// An invisible separator may have been the only gap between names.
 		re, err := regexp.Compile(`(?i)` + strings.Join(parts, `(?:[\s\p{Z}\x0b\x85]+)?`))
@@ -320,8 +337,8 @@ func (a Archive) CheckJSON(data []byte, full bool) error {
 	if err := json.Unmarshal(data, &value); err != nil {
 		return errors.New("invalid viewer data")
 	}
-	var check func(any) error
-	check = func(v any) error {
+	var check func(any, string) error
+	check = func(v any, position string) error {
 		switch item := v.(type) {
 		case string:
 			if imageURL.MatchString(StripURLWhitespace(item)) {
@@ -329,8 +346,12 @@ func (a Archive) CheckJSON(data []byte, full bool) error {
 			}
 			return a.Check(item)
 		case []any:
+			childPosition := ""
+			if position == "people" {
+				childPosition = "person"
+			}
 			for _, child := range item {
-				if err := check(child); err != nil {
+				if err := check(child, childPosition); err != nil {
 					return err
 				}
 			}
@@ -338,7 +359,7 @@ func (a Archive) CheckJSON(data []byte, full bool) error {
 			if item["living"] == true {
 				id, _ := item["id"].(string)
 				spouses, linked := item["spouses"]
-				if !full || item["name"] != "Living" || item["sex"] != "U" || !viewerID.MatchString(id) ||
+				if !full || position != "person" || item["name"] != "Living" || item["sex"] != "U" || !viewerID.MatchString(id) ||
 					!anonymousLinks(item["parents"]) || !linked && len(item) != 5 ||
 					linked && (len(item) != 6 || !anonymousLinks(spouses)) {
 					return errors.New("identifying fields on a living record")
@@ -361,6 +382,9 @@ func (a Archive) CheckJSON(data []byte, full bool) error {
 						return errors.New("unapproved inline image")
 					}
 				}
+				if key == "name" && item["living"] == true {
+					continue // Only the anonymous record validated above.
+				}
 				if key == "sex" && (child == "M" || child == "F" || child == "U") {
 					continue
 				}
@@ -369,14 +393,18 @@ func (a Archive) CheckJSON(data []byte, full bool) error {
 						return err
 					}
 				}
-				if err := check(child); err != nil {
+				childPosition := ""
+				if position == "archive" && key == "people" {
+					childPosition = "people"
+				}
+				if err := check(child, childPosition); err != nil {
 					return err
 				}
 			}
 		}
 		return nil
 	}
-	return check(value)
+	return check(value, "archive")
 }
 
 func (a Archive) Verify() error {

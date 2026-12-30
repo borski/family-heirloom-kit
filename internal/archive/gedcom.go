@@ -82,6 +82,7 @@ func (a Archive) GEDCOM() ([]byte, error) {
 		}
 	}
 	var out bytes.Buffer
+	anonymous := map[string]bool{}
 	out.WriteString(header)
 	for _, p := range a.People {
 		if unsafeName.MatchString(p.Name) || utf8.RuneCountInString(p.Name) > 120 {
@@ -91,7 +92,9 @@ func (a Archive) GEDCOM() ([]byte, error) {
 		if i := strings.LastIndexByte(name, ' '); !p.Living && i >= 0 {
 			name = name[:i+1] + "/" + name[i+1:] + "/"
 		}
-		fmt.Fprintf(&out, "0 %s INDI\r\n1 NAME %s\r\n1 SEX %s\r\n", ref[p.ID], name, p.Sex)
+		record := "0 " + ref[p.ID] + " INDI"
+		anonymous[record] = p.Living
+		fmt.Fprintf(&out, "%s\r\n1 NAME %s\r\n1 SEX %s\r\n", record, name, p.Sex)
 		if !p.Living {
 			if p.Born != 0 {
 				fmt.Fprintf(&out, "1 BIRT\r\n2 DATE %04d\r\n", p.Born)
@@ -113,7 +116,20 @@ func (a Archive) GEDCOM() ([]byte, error) {
 	if err := reciprocal(out.String()); err != nil {
 		return nil, err
 	}
-	if err := a.Check(out.String()); err != nil {
+	// Exempt only structural values in this verified export. Untrusted
+	// files must still match every byte, including the anonymous records.
+	rows := strings.Split(out.String(), "\r\n")
+	for i, row := range rows {
+		switch row {
+		case "1 SEX M", "1 SEX F", "1 SEX U":
+			rows[i] = "1 SEX "
+		case "1 NAME Living":
+			if i > 0 && anonymous[rows[i-1]] {
+				rows[i] = "1 NAME "
+			}
+		}
+	}
+	if err := a.Check(strings.Join(rows, "\r\n")); err != nil {
 		return nil, err
 	}
 	return out.Bytes(), nil

@@ -8,7 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html"
+	"io"
 	"io/fs"
 	"net/url"
 	"os"
@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/borski/family-heirloom-kit/internal/safeio"
+	htmltoken "golang.org/x/net/html"
 )
 
 type row struct {
@@ -27,7 +28,7 @@ type row struct {
 	Bytes  int    `json:"bytes"`
 }
 
-var refs = regexp.MustCompile(`(?im)^\s*\[[^]]+\]:\s*(<[^<>\r\n]*>|\S+)|\b(src|href|srcset)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+))`)
+var refs = regexp.MustCompile(`(?m)^\s*\[(?:\\.|[^\]\\])+\]:\s*(<[^<>\r\n]*>|\S+)`)
 var containers = regexp.MustCompile(`(?m)^[ \t]*(?:(?:>|(?:[-+*]|[0-9]+[.)])[ \t])[ \t]*)+`)
 var markdown = regexp.MustCompile(`\]\(\s*`)
 var remote = regexp.MustCompile(`(?i)^(https?:|mailto:|data:)`)
@@ -85,15 +86,38 @@ func links(name string, data []byte, paths map[string]bool) error {
 		urls = append(urls, destination(text[m[1]:]))
 	}
 	for _, m := range refs.FindAllStringSubmatch(text, -1) {
-		if m[1] != "" {
-			urls = append(urls, destination(m[1]))
+		urls = append(urls, destination(m[1]))
+	}
+	// Attribute values are entity-decoded by the tokenizer. Only object
+	// uses data as a URL, not arbitrary data or data-* attributes.
+	z := htmltoken.NewTokenizer(bytes.NewReader(data))
+	for {
+		kind := z.Next()
+		if kind == htmltoken.ErrorToken {
+			if z.Err() != io.EOF {
+				return z.Err()
+			}
+			break
+		}
+		if kind != htmltoken.StartTagToken && kind != htmltoken.SelfClosingTagToken {
 			continue
 		}
-		value := strings.TrimSpace(html.UnescapeString(strings.Join(m[3:], "")))
-		if strings.EqualFold(m[2], "srcset") {
-			urls = append(urls, candidates(value)...)
-		} else {
-			urls = append(urls, value)
+		if kind == htmltoken.SelfClosingTagToken {
+			z.NextIsNotRawText()
+		}
+		tag := z.Token()
+		for _, attr := range tag.Attr {
+			value := strings.TrimSpace(attr.Val)
+			switch attr.Key {
+			case "srcset":
+				urls = append(urls, candidates(value)...)
+			case "data":
+				if tag.Data == "object" {
+					urls = append(urls, value)
+				}
+			case "src", "href", "poster":
+				urls = append(urls, value)
+			}
 		}
 	}
 	for _, ref := range urls {

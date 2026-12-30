@@ -183,8 +183,9 @@ your edition. Run `heirloom verify` in your private project to check its
 archive, evidence and existing edition files.
 
 `make test` runs both suites including the real browser and PDF checks.
-Run the Bun commands below in the checkout and the `heirloom` commands
-in your private project.
+Run the Bun importers in the checkout. For edition and evidence commands,
+change into its ignored `private/` directory first. Run `heirloom` commands
+in the project you want to check.
 
 ## Bring your own records
 
@@ -267,8 +268,10 @@ Check compound surnames and naming order before importing elsewhere.
 heirloom verify
 heirloom build --theme=nordic-clay
 
-bun run build --input private/archive.json --out private/edition --theme nordic-clay
-bun gates/gedcom.mjs private/archive.json private/edition/family.ged
+# Bun alternative, from private/
+bun ../site/build.mjs --input archive.json --out dist --theme nordic-clay
+bun ../gates/gedcom.mjs archive.json dist/family.ged
+heirloom verify
 ```
 
 Use a dedicated output directory. Rebuilding replaces its edition, including
@@ -289,12 +292,15 @@ voice rewrites the family's words.
 heirloom book --theme=vilna-press --voice=personal
 heirloom atlas --theme=nordic-clay
 
-bun run book --theme vilna-press --voice personal --pdf
-bun book/audit.mjs dist/book.html
-bun run atlas --theme nordic-clay
+# Bun alternative, from private/
+bun ../book/build.mjs --input archive.json --out dist --theme vilna-press --voice personal --pdf
+bun ../book/audit.mjs dist/book.html
+bun ../atlas/build.mjs --input archive.json --out dist --theme nordic-clay
+heirloom verify --voice=personal
 ```
 
-The Bun commands use the demo unless you pass `--input` and `--out` again.
+The Bun builders default to the demo without `--input`. Keep `archive.json`,
+`dist/` and `case/` together so `heirloom verify` checks the same project.
 The HTML check enforces a page budget. PDF output and the measured layout
 audit need Chromium or Chrome. Set `CHROME_BIN` to the executable if needed.
 The Go PDF check requires US Letter, one page per sheet, embedded fonts
@@ -346,8 +352,7 @@ Use `#dead-ends` for checked ranges and `#breakthroughs` for cited findings.
 Keep the second reader out of the board until both reads are sealed.
 Follow the [blind read protocol](swarm/blind-read.md).
 
-Put each research wave in a subdirectory of `case/` or, with Bun,
-`private/evidence`. Keep a record
+Put each research wave in a subdirectory of `case/`. Keep a record
 once and link to it with a relative Markdown or HTML link. Review changes
 before replacing the SHA-256 manifest.
 
@@ -355,8 +360,9 @@ before replacing the SHA-256 manifest.
 heirloom verify --write
 heirloom verify
 
-bun swarm/verify-wave.mjs private/evidence --write
-bun swarm/verify-wave.mjs private/evidence
+# Bun alternative, from private/
+bun ../swarm/verify-wave.mjs case --write
+bun ../swarm/verify-wave.mjs case
 ```
 
 The check rejects duplicate bytes across waves, broken local file links,

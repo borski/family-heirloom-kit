@@ -41,9 +41,11 @@ function render(source) {
     for (const id of p.spouses ?? []) familyFor([ids.get(p.id), ids.get(id)])
   }
   const rows = [...header]
+  const anonymous = new Set()
   for (const p of byId.values()) {
     if (/[\x00-\x1f\x7f-\x9f\u2028\u2029@/]/.test(p.name) || [...p.name].length > 120) throw new Error('Unsafe GEDCOM name')
     const name = p.living ? p.name : p.name.trim().replace(/ ([^ ]+)$/, ' /$1/')
+    if (p.living) anonymous.add(rows.length + 1)
     rows.push(`0 ${p.ref} INDI`, `1 NAME ${name}`, `1 SEX ${p.sex}`)
     if (!p.living) {
       if (p.born) rows.push('1 BIRT', `2 DATE ${String(p.born).padStart(4, '0')}`)
@@ -53,12 +55,18 @@ function render(source) {
     rows.push(...p.links)
   }
   for (const family of families.values()) rows.push(...family.rows)
-  return [...rows, '0 TRLR', ''].join('\r\n')
+  rows.push('0 TRLR', '')
+  // Only generated structural values are exempt. Validation still compares
+  // all rows of an existing file with this exact export.
+  assertCleanZeroLeak(rows.map((row, i) => {
+    if (anonymous.has(i) && row === '1 NAME Living') return '1 NAME '
+    return /^1 SEX [MFU]$/.test(row) ? '1 SEX ' : row
+  }).join('\r\n'), source)
+  return rows.join('\r\n')
 }
 
 // Validate this export profile, not arbitrary third-party GEDCOM extensions.
 export function validateGedcom(text, source) {
-  assertCleanZeroLeak(text, source)
   if (text !== render(source)) throw new Error('GEDCOM differs from the approved export')
   const graph = new Map()
   let current

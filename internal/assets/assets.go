@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
+	"slices"
 	"strings"
 
 	kit "github.com/borski/family-heirloom-kit"
@@ -116,10 +118,7 @@ func Init(dir string) error {
 		}
 		files[strings.TrimPrefix(strings.TrimPrefix(name, "examples/demo-family/"), "project/")] = b
 	}
-	if err := l.create(files, true); err != nil {
-		return err
-	}
-	return l.MkdirAll("case", 0700)
+	return l.create(files, true, "case")
 }
 
 func InitDossier(dir string) error {
@@ -149,7 +148,7 @@ func InitDossier(dir string) error {
 	return l.create(files, true)
 }
 
-func (l Loader) create(files map[string][]byte, secureDir bool) error {
+func (l Loader) create(files map[string][]byte, secureDir bool, dirs ...string) (result error) {
 	for name := range files {
 		if _, err := l.Lstat(name); !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("refusing to overwrite %s", name)
@@ -157,19 +156,63 @@ func (l Loader) create(files map[string][]byte, secureDir bool) error {
 	}
 	// Don't change permissions on a directory we can't initialize.
 	if secureDir {
+		info, err := l.Stat(".")
+		if err != nil {
+			return err
+		}
 		if err := l.Chmod(".", 0700); err != nil {
 			return err
 		}
+		defer func() {
+			if result != nil {
+				result = errors.Join(result, l.Chmod(".", info.Mode().Perm()))
+			}
+		}()
 	}
-	for name, data := range files {
-		if err := l.MkdirAll(path.Dir(name), 0700); err != nil {
+	// Never remove a pre-existing directory or recursively delete anything
+	// another writer may have added while the project was being created.
+	var created []string
+	defer func() {
+		if result != nil {
+			for _, name := range slices.Backward(created) {
+				result = errors.Join(result, l.Remove(name))
+			}
+		}
+	}()
+	var mkdir func(string) error
+	mkdir = func(dir string) error {
+		if dir == "." {
+			return nil
+		}
+		if err := mkdir(path.Dir(dir)); err != nil {
+			return err
+		}
+		if err := l.Mkdir(dir, 0700); err != nil {
+			if errors.Is(err, fs.ErrExist) {
+				if info, statErr := l.Lstat(dir); statErr == nil && info.IsDir() {
+					return nil
+				}
+			}
+			return err
+		}
+		created = append(created, dir)
+		return nil
+	}
+	for _, dir := range dirs {
+		if err := mkdir(dir); err != nil {
+			return err
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		if err := mkdir(path.Dir(name)); err != nil {
 			return err
 		}
 		f, err := l.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 		if err != nil {
 			return err
 		}
-		_, err = f.Write(data)
+		created = append(created, name)
+		_, err = f.Write(files[name])
 		if err := errors.Join(err, f.Close()); err != nil {
 			return err
 		}

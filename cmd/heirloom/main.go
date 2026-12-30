@@ -3,6 +3,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -24,7 +25,7 @@ import (
 const usage = `Usage: heirloom COMMAND
   version | --version
   init [DIR]
-  dossier init DIR | dossier build [--theme=vilna-press|nordic-clay|classic-folio] [--lang=en|es]
+  dossier init DIR | dossier build [--theme=vilna-press|nordic-clay|classic-folio] [--lang=CODE]
   eject TARGET (site, worker, book, atlas, dossier, templates or a file path)
   auth login SITE-OR-URL | auth import FILE | auth status
   import gedcom FILE | import vault DIR
@@ -47,7 +48,7 @@ func run(args []string, out io.Writer) error {
 	cmd, args := args[0], args[1:]
 	switch cmd {
 	case "version", "--version":
-		_, err := fmt.Fprintln(out, "heirloom v0.2.7")
+		_, err := fmt.Fprintln(out, "heirloom v0.2.8")
 		return err
 	case "dossier":
 		if len(args) == 2 && args[0] == "init" {
@@ -63,7 +64,7 @@ func run(args []string, out io.Writer) error {
 		flags := flag.NewFlagSet("dossier build", flag.ContinueOnError)
 		flags.SetOutput(out)
 		theme := flags.String("theme", "vilna-press", "print theme")
-		lang := flags.String("lang", "en", "approved edition language")
+		lang := flags.String("lang", "en", "approved edition language `CODE` from dossier.json")
 		if err := flags.Parse(args[1:]); err != nil {
 			if errors.Is(err, flag.ErrHelp) {
 				return nil
@@ -173,39 +174,47 @@ func run(args []string, out io.Writer) error {
 }
 
 func importArchive(kind, name string) error {
+	switch kind {
+	case "gedcom":
+		return importDraft(func() ([]byte, error) {
+			input, err := safeio.Read(name)
+			if err != nil {
+				return nil, err
+			}
+			return archive.ImportGEDCOM(input)
+		})
+	case "vault":
+		return importDraft(func() ([]byte, error) { return archive.ImportVault(name) })
+	default:
+		return errors.New("expected gedcom or vault")
+	}
+}
+
+func importDraft(load func() ([]byte, error)) error {
 	const target = "archive.json"
 	lock, err := safeio.Lock(".")
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
+	var previous *[sha256.Size]byte
 	old, err := safeio.Read(target)
 	if err == nil {
 		demo, err := kit.Defaults.ReadFile("examples/demo-family/archive.json")
 		if err != nil || !bytes.Equal(old, demo) {
 			return errors.New("move the existing archive.json to a safe place before importing")
 		}
+		digest := sha256.Sum256(old)
+		previous = &digest
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	var data []byte
-	switch kind {
-	case "gedcom":
-		input, err := safeio.Read(name)
-		if err != nil {
-			return err
-		}
-		data, err = archive.ImportGEDCOM(input)
-		if err != nil {
-			return err
-		}
-	case "vault":
-		data, err = archive.ImportVault(name)
-		if err != nil {
-			return err
-		}
-	default:
-		return errors.New("expected gedcom or vault")
+	data, err := load()
+	if err != nil {
+		return err
 	}
-	return safeio.Replace(target, data)
+	if err := safeio.Install(target, data, previous); err != nil {
+		return fmt.Errorf("could not install archive.json: %w", err)
+	}
+	return nil
 }

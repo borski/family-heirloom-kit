@@ -194,7 +194,7 @@ func TestVisibleBlockBoundariesAndInlineNames(t *testing.T) {
 			}
 		}
 	}
-	for _, tag := range strings.Fields("a abbr b bdi bdo cite code data del dfn em i ins kbd mark q rp rt ruby s samp small span strong sub sup time u var wbr tspan") {
+	for _, tag := range strings.Fields("a abbr b bdi bdo button cite code data del dfn em i ins kbd label mark meter output progress q rp rt ruby s samp small span strong sub sup time u var wbr tspan") {
 		markup := "<p>Z<" + tag + ">o</" + tag + ">e</p>"
 		if err := checkText(a, "atlas.html", []byte(markup)); err == nil {
 			t.Fatal("split inline text", tag)
@@ -214,6 +214,25 @@ func TestVisibleBlockBoundariesAndInlineNames(t *testing.T) {
 	}
 	if err := checkText(a, "atlas.html", []byte(`<p>Log<span>Z<b>oe</b></span>End</p>`)); err != nil {
 		t.Fatal("treated inline markup as a word boundary", err)
+	}
+}
+
+func TestHiddenTextAndNumericReferences(t *testing.T) {
+	a, err := archive.Read([]byte(`{"title":"Test","people":[{"id":"a","name":"Martin","living":true}],
+		"privateTerms":["D’Angelo"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{
+		`<p>Mar<span hidden>draft</span>tin</p>`, `<span hidden>Martin</span>`, `<p>Mar<label>tin</label></p>`,
+		`<span hidden>Mar<em>tin</em></span>`, `Mar<div hidden="until-found"><b hidden>draft</b></div>tin`,
+		`<p>Mar<br hidden>tin</p>`, `<p>Mar<span hidden><b>draft</b></span><label>tin</label></p>`,
+		`<p>Mar<script>0</script>tin</p>`, `<p>Mar<style>b{}</style>tin</p>`, `<p>Mar<template>draft</template>tin</p>`,
+		`<p>D&#146;Angelo</p>`, `<p>D&#146Angelo</p>`, `<p>D&#x92;<span>Angelo</span></p>`,
+	} {
+		if err := checkText(a, "atlas.html", []byte(text)); err == nil || !strings.Contains(err.Error(), "private text") {
+			t.Fatal("missed private HTML", text, err)
+		}
 	}
 }
 
@@ -310,6 +329,20 @@ func TestInlineImagesMustComeFromApprovedPlates(t *testing.T) {
 	}
 	if err := checkText(a, "full.html", []byte(`<script id=archive type="application/json">{"src":"data: image/png,YQ=="}</script>`)); err == nil {
 		t.Fatal("missed whitespace in JSON image URL")
+	}
+}
+
+func TestPrintGeometryWhitespace(t *testing.T) {
+	const rest = ` @page { margin: 0 } .sheet{break-after :page} height: 11in width: 8.5in <article class="sheet"></article>`
+	for _, css := range []string{"@page{size:letter}", "@PAGE \n{\tsize \n: LETTER }"} {
+		if err := auditHTML([]byte(css+rest), 1); err != nil {
+			t.Fatal("rejected letter geometry", css, err)
+		}
+	}
+	for _, css := range []string{"@page{size:A4}", "@page{size:letterpress}"} {
+		if auditHTML([]byte(css+rest), 1) == nil {
+			t.Fatal("accepted non-letter geometry", css)
+		}
 	}
 }
 

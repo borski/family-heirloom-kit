@@ -1,7 +1,7 @@
 if (location.hash === '#audit') window.addEventListener('load', async () => {
   await document.fonts.ready
-  const pages = [...document.querySelectorAll('.sheet')]
-  const fits = pages.every(p => {
+  const sheets = [...document.querySelectorAll('.sheet')]
+  const fits = sheets.every(p => {
     const bounds = p.getBoundingClientRect()
     return p.scrollHeight <= p.clientHeight && p.scrollWidth <= p.clientWidth &&
       p.offsetWidth === 816 && p.offsetHeight === 1056 &&
@@ -15,6 +15,6 @@ if (location.hash === '#audit') window.addEventListener('load', async () => {
     document.fonts.check('12pt serif') && document.fonts.check('12pt sans-serif')
   if (fits && fonts && [...document.images].every(i => i.complete && i.naturalWidth &&
     i.naturalWidth * 96 >= i.clientWidth * 150 && i.naturalHeight * 96 >= i.clientHeight * 150)) {
-    document.body.dataset.checked = pages.length
+    document.body.dataset.checked = sheets.length
   }
 })

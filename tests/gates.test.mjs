@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { crc32, deflateSync } from 'node:zlib'
-import { redact, assertCleanZeroLeak, checkHTML } from '../gates/redact.mjs'
+import { redact, assertCleanZeroLeak, checkHTML, decodeEntities } from '../gates/redact.mjs'
 import { stripExif, assertZeroGPS } from '../gates/exif-strip.mjs'
 import { checkProse, lint } from '../gates/prose-hygiene.mjs'
 import { exportGedcom, validateGedcom } from '../gates/gedcom.mjs'
@@ -75,12 +75,50 @@ test('required fields need visible text and empty normalized optional translatio
   }
 })
 
-test('compiled name filters fold apostrophes and hyphens without changing public curly punctuation', () => {
-  const source = { people: [{ id: 'a', name: "Daniel O'Connor", living: true }], privateTerms: ['Anne‑Marie', 'D’Angelo'] }
-  const terms = [..."'’‘ʼ′"].flatMap(c => [`Daniel O${c}Connor`, `D${c}Angelo`]).concat([...'-‐‑'].map(c => `Anne${c}Marie`))
+test('name filters fold apostrophes, quotes and dashes without changing public curly punctuation', () => {
+  const source = { people: [{ id: 'a', name: "Daniel O'Connor", living: true }],
+    privateTerms: ['Anne‑Marie', 'D’Angelo', 'Robert "Bob" Lee'] }
+  const terms = [..."'’‘ʼ′`´ʻʽ‛׳ꞌ"].flatMap(c => [`Daniel O${c}Connor`, `D${c}Angelo`])
+    .concat([...'-‐‑‒\u2013\u2014―−'].map(c => `Anne${c}Marie`), [...'"“”„‟″״«»'].map(c => `Robert ${c}Bob${c} Lee`))
   for (const text of terms) {
     expect(redact({ ...source, title: `The keeper’s note: ${text}` }).title).toBe('The keeper’s note: [private]')
     expect(() => assertCleanZeroLeak(text, source)).toThrow(/Private text/)
+  }
+})
+
+test('surname and punctuation equivalence works in both directions', () => {
+  for (const [a, b] of [['Yıldız', 'YILDIZ'], ['İpek', 'ipek'], ['Strauß', 'STRAUSS'], ['STRAẞE', 'Strasse'],
+    ['O´Connor', 'O`Connor'], ['Robert “Bob” Lee', 'Robert "Bob" Lee'], ['Anne\u2013Marie', 'Anne-Marie']]) {
+    for (const [term, text] of [[a, b], [b, a]]) {
+      const source = { people: [], privateTerms: [term], title: `Kept “quotes” ${text}` }
+      expect(redact(source).title).toBe('Kept “quotes” [private]')
+      expect(() => assertCleanZeroLeak(text, source)).toThrow(/Private text/)
+    }
+  }
+})
+
+test('only generated anonymous names can use the protected word Living', () => {
+  for (const explicit of [true, false]) {
+    const source = { title: 'Living', privateTerms: explicit ? ['Living'] : [], people: [
+      { id: 'a', name: 'Public', living: false, sex: 'F', bio: 'Living M F U' },
+      { id: 'c', name: 'Living', living: false, sex: 'M' },
+      { id: 'b', name: explicit ? 'Example Alias' : 'Living', living: true, aliases: ['M', 'U', 'F'] }
+    ], plates: [{ file: 'scan.png', caption: 'Living', approved: true }] }
+    const clean = redact(source)
+    expect(clean.title).toBe('[private]')
+    expect(clean.plates[0].caption).toBe('[private]')
+    expect(clean.people[0].bio).toBe('[private] [private] [private] [private]')
+    expect(clean.people[1].name).toBe('[private]')
+    expect(clean.people[2].name).toBe('Living')
+    for (const leak of ['Living', { people: [{ living: false, name: 'Living' }] }, { caption: 'Living' },
+      { bio: { en: 'Living' } }, { other: clean.people[2] }]) {
+      expect(() => assertCleanZeroLeak(leak, source)).toThrow()
+    }
+    const ged = exportGedcom(source)
+    expect(ged.match(/1 NAME Living\r\n1 SEX U/g)).toHaveLength(1)
+    expect(ged).toContain('1 SEX M')
+    expect(ged).toContain('1 SEX F')
+    expect(() => validateGedcom(ged.replace('1 NAME Public', '1 NAME Living'), source)).toThrow()
   }
 })
 
@@ -190,6 +228,22 @@ test('two or three clitics can precede short Hebrew and Arabic names, but cannot
   }
 })
 
+test('numeric HTML references use all WHATWG C1 replacements with or without a semicolon', () => {
+  const table = '€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008dŽ\u008f\u0090‘’“”•\u2013\u2014˜™š›œ\u009džŸ'
+  for (const [index, char] of [...table].entries()) {
+    const n = 128 + index
+    for (const ref of [`&#${n}`, `&#x${n.toString(16)}`]) {
+      expect(decodeEntities(ref)).toBe(char)
+      expect(decodeEntities(ref + '\x3b')).toBe(char)
+    }
+  }
+  for (const ref of ['&#0', '&#xD800', '&#1114112']) expect(decodeEntities(ref)).toBe('\ufffd')
+  const source = { people: [], privateTerms: ['D’Angelo'] }
+  for (const text of ['D&#146\x3bAngelo', 'D&#146Angelo', 'D&#x92\x3b<span>Angelo</span>']) {
+    expect(() => checkHTML(`<p>${text}</p>`, source)).toThrow(/Private text/)
+  }
+})
+
 test('legacy named entity prefixes are decoded or rejected without treating JS conjunctions as entities', () => {
   const source = { people: [], privateTerms: ['Demo Finch', 'A&B', 'A<B', 'A>B', 'A"B'] }
   for (const text of ['Demo&nbspFinch', 'A&ampB', 'A&ltB', 'A&gtB', 'A&quotB', 'A&AMPB']) {
@@ -224,7 +278,7 @@ test('block boundaries expose short protected names while inline elements stay j
     expect(() => checkHTML(`Log<${tag}>Z<em>oe</em></${tag}>End`, source)).toThrow(/Private text/)
     expect(() => checkHTML(`<${tag}>Log</${tag}>Z<em>oe</em>`, source)).toThrow(/Private text/)
   }
-  const inline = 'a abbr b bdi bdo cite code data del dfn em i ins kbd mark q rp rt ruby s samp small span strong sub sup time u var wbr tspan'
+  const inline = 'a abbr b bdi bdo button cite code data del dfn em i ins kbd label mark meter output progress q rp rt ruby s samp small span strong sub sup time u var wbr tspan'
   for (const tag of inline.split(' ')) expect(() => checkHTML(`<p>Z<${tag}>o</${tag}>e</p>`, source)).toThrow(/Private text/)
   for (const markup of [
     '<p>Log</p><p>Z<em>oe</em></p>', 'Log<div>Z<span>oe</span></div>End',
@@ -235,6 +289,16 @@ test('block boundaries expose short protected names while inline elements stay j
     '<blockquote>Log</blockquote>Z<code>o</code><sub>e</sub><aside>End</aside>'
   ]) expect(() => checkHTML(markup, source)).toThrow(/Private text/)
   expect(() => checkHTML('<p>Log<span>Z<b>oe</b></span>End</p>', source)).not.toThrow()
+})
+
+test('both complete and hidden-free HTML projections expose private names', () => {
+  const source = { people: [], privateTerms: ['Martin'] }
+  for (const text of [
+    '<p>Mar<span hidden>draft</span>tin</p>', '<span hidden>Martin</span>', '<p>Mar<label>tin</label></p>',
+    '<span hidden>Mar<em>tin</em></span>', 'Mar<div hidden="until-found"><b hidden>draft</b></div>tin',
+    '<p>Mar<script>0</script>tin</p>', '<p>Mar<style>b{}</style>tin</p>', '<p>Mar<template>draft</template>tin</p>',
+    '<p>Mar<br hidden>tin</p>', '<p>Mar<span hidden><b>draft</b></span><label>tin</label></p>'
+  ]) expect(() => checkHTML(text, source)).toThrow(/Private text/)
 })
 
 test('all data URL media types require exact cleaned-plate approval in attributes, CSS and viewer sources', () => {
@@ -376,6 +440,15 @@ test('animation control and frame chunks cannot silently become a still PNG', ()
       expect(() => stripExif(data)).toThrow('Unsupported or damaged image')
       expect(() => assertZeroGPS(data)).toThrow()
     }
+  }
+})
+
+test('all four bytes of a skipped PNG chunk must be ASCII letters', () => {
+  const original = readFileSync(new URL('../examples/demo-family/manifest.png', import.meta.url))
+  const plate = type => Buffer.concat([original.subarray(0, 33), chunk(type, Buffer.alloc(0)), original.subarray(33)])
+  expect(stripExif(plate('aaZZ'))).toEqual(original)
+  for (const type of ['0ABC', 'a0BC', 'ab_C', 'abc!', 'a\x00bc']) {
+    expect(() => stripExif(plate(type))).toThrow('Unsupported or damaged image')
   }
 })
 

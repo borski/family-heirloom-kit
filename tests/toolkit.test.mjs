@@ -26,7 +26,7 @@ const mode = path => statSync(file(path)).mode & 0o777
 test('the package, CLI and showcase advertise one version and document unlinked GEDCOM exports', () => {
   const read = name => readFileSync(join(root, name), 'utf8')
   const { version } = JSON.parse(read('package.json'))
-  expect(version).toBe('0.2.7')
+  expect(version).toBe('0.2.8')
   expect(read('cmd/heirloom/main.go')).toContain(`heirloom v${version}`)
   for (const page of ['index', 'attribution']) expect(read(`docs-site/${page}.html`)).toContain(`Family Heirloom Kit · ${version}`)
   expect(read('README.md')).toContain('unlinked people and separate branches')
@@ -36,6 +36,9 @@ test('the package, CLI and showcase advertise one version and document unlinked 
   expect(read('README.md')).toContain('`bun run verify` runs `bun test`')
   expect(read('README.md')).toContain('Run `heirloom verify` in your private project')
   expect(read('README.md')).toContain('umask 077\nmkdir -p private\nbun importers/from-gedcom.mjs')
+  expect(read('README.md')).toContain('--input archive.json --out dist')
+  expect(read('README.md')).toContain('swarm/verify-wave.mjs case --write')
+  expect(read('README.md')).not.toMatch(/private\/(?:edition|evidence)/)
   expect(read('docs/ARCHIVE-PLAYBOOK.md')).toContain('../README.md#work-together')
   for (const name of ['README.md', 'project/README.md']) expect(read(name)).toContain('\n## Work together\n')
 })
@@ -200,6 +203,18 @@ test('task CLI releases to open, rejects competing owners and sends messages to 
   expect(cli('inbox')).toHaveLength(3)
 })
 
+test('extra positional arguments never mutate a claim, release or completion', () => {
+  const task = board(dir, ['create', 'Scan'])
+  const id = String(task.id)
+  expect(() => board(dir, ['claim', id, 'alpha', 'extra'])).toThrow(/claim ID AGENT/)
+  expect(board(dir, ['list'])).toEqual([task])
+  const claimed = board(dir, ['claim', id, 'alpha'])
+  for (const command of ['release', 'done']) {
+    expect(() => board(dir, [command, id, 'alpha', 'extra'])).toThrow(/claim ID AGENT/)
+    expect(board(dir, ['list'])).toEqual([claimed])
+  }
+})
+
 test('manifest binds all waves, detects tampering, broken links, duplicates and traversal', () => {
   for (const name of ['one', 'two']) mkdirSync(file(name))
   writeFileSync(file('one/log.md'), '[scan](../two/frame%201.txt#mark)')
@@ -264,6 +279,22 @@ test('nested Markdown quotes and lists cannot hide evidence definitions', () => 
       expect(() => verifyWave(dir, true)).toThrow(/link/)
     }
   }
+})
+
+test('escaped Markdown labels, object data and video posters bind local evidence', () => {
+  writeFileSync(file('scan.pdf'), 'record')
+  for (const ref of [String.raw`[frame\]1]: scan.pdf`, String.raw`> - [frame\]2]: <scan.pdf>`,
+    '<object data=scan.pdf></object>', `<OBJECT title=">" DATA='scan.pdf'>`, '<video poster="scan.pdf"></video>',
+    '<svg><script/></svg><object data="scan.pdf"></object>']) {
+    const log = file(ref.startsWith('<') ? 'log.html' : 'log.md')
+    writeFileSync(log, ref)
+    expect(verifyWave(dir, true)).toHaveLength(2)
+    writeFileSync(log, ref.replace('scan.pdf', 'missing.pdf'))
+    expect(() => verifyWave(dir, true)).toThrow(/link/)
+    rmSync(log)
+  }
+  writeFileSync(file('log.html'), '<div data="draft"></div><object data="scan&#46\x3bpdf"></object>')
+  expect(verifyWave(dir, true)).toHaveLength(2)
 })
 
 test('manifest rejects special entries instead of silently skipping them', () => {
@@ -472,6 +503,24 @@ test('reviewed scripts and styles support common private names but a one-byte ed
   }
 })
 
+test('stock structural values never exempt custom prose, IDs or other attributes', async () => {
+  const source = { title: 'House', privateTerms: ['Living', 'Page'], people: [
+    { id: 'a', name: 'First', living: false, sex: 'F', bio: 'Living at the Page house.' },
+    { id: 'b', name: 'Second', living: false, sex: 'M' },
+    { id: 'c', name: 'Example Alias', living: true, aliases: ['U', 'F', 'M'] }
+  ] }
+  writeFileSync(file('archive.json'), JSON.stringify(source))
+  await build(options(['--input', file('archive.json'), '--out', file('site')]))
+  expect(text('site/full.html')).toContain('"name":"Living","living":true')
+  expect(text('site/family.ged')).toContain('1 NAME Living\r\n1 SEX U')
+  const html = text('site/index.html')
+  expect(html).toContain('[private] at the [private] house.')
+  const data = html.match(/id="archive">([^<]*)<\/script>/)[1]
+  for (const extra of ['<p>Living</p>', '<p title="Page">Text</p>', '<div id="page"></div>', '<p>Page</p>']) {
+    expect(() => checkHTML(html.replace('</body>', extra + '</body>'), source, data)).toThrow(/Private text/)
+  }
+})
+
 test('anonymous spouse declarations survive only in the full viewer in either direction', async () => {
   const source = { title: 'House', people: [
     { id: 'h', name: 'Hidden Finch', living: true, born: 1981, bio: 'Secret', spouses: ['a', 'x'] },
@@ -591,6 +640,12 @@ test('all builds acquire the project lock before reading archive or plate data',
   await build(config)
   expect(text('dist/book.html')).toContain('House')
   expect(text('dist/atlas.html')).toContain('House')
+})
+
+test('the print audit accepts flexible whitespace around the letter size and page break', () => {
+  const rest = ' @page { margin: 0 } .sheet{break-after :page} height: 11in width: 8.5in <article class="sheet"></article>'
+  for (const css of ['@page{size:letter}', '@PAGE \n{\tsize \n: LETTER }']) expect(auditHTML(css + rest)).toBe(1)
+  for (const css of ['@page{size:A4}', '@page{size:letterpress}']) expect(() => auditHTML(css + rest)).toThrow(/geometry/)
 })
 
 test('print page and heading budgets count Unicode code points, not UTF-16 units', () => {

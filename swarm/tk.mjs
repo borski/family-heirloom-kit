@@ -50,7 +50,7 @@ export function board(dir, [command, first, agent, ...text]) {
       return db.query('INSERT INTO tasks (title) VALUES (?) RETURNING *').get([first, agent, ...text].filter(Boolean).join(' '))
     }
     if (command === 'list') return db.query('SELECT * FROM tasks ORDER BY id').all()
-    if (['claim', 'release', 'done'].includes(command) && /^\d+$/.test(first) && agent?.trim()) {
+    if (['claim', 'release', 'done'].includes(command) && /^\d+$/.test(first) && agent?.trim() && !text.length) {
       // The condition and write are one transaction, including resetting both fields on release.
       const row = command === 'claim'
         ? db.query("UPDATE tasks SET state = 'claimed', owner = ? WHERE id = ? AND state = 'open' RETURNING *").get(agent, first)

@@ -40,18 +40,23 @@ function* candidates(text) {
 }
 
 function* references(text) {
+  const urls = []
+  new HTMLRewriter().on('*', {
+    element(tag) {
+      for (const [key, value] of tag.attributes) {
+        if (key === 'srcset') urls.push(...candidates(decodeEntities(value).trim()))
+        else if (['src', 'href', 'poster'].includes(key) || (tag.tagName === 'object' && key === 'data')) {
+          urls.push(decodeEntities(value).trim())
+        }
+      }
+    }
+  }).transform(text)
+  yield* urls
   // Unwrap nested list and quote markers, including continuation lines.
   text = text.replace(/^[ \t]*(?:(?:>|(?:[-+*]|\d+[.)])[ \t])[ \t]*)+/gm, '')
   for (const m of text.matchAll(/\]\(\s*/g)) yield destination(text.slice(m.index + m[0].length))
-  const refs = /^\s*\[[^\]]+\]:\s*(<[^<>\r\n]*>|\S+)|\b(src|href|srcset)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+))/gim
-  for (const match of text.matchAll(refs)) {
-    if (match[1]) yield destination(match[1])
-    else {
-      const value = decodeEntities(match[3] ?? match[4] ?? match[5]).trim()
-      if (match[2].toLowerCase() === 'srcset') yield* candidates(value)
-      else yield value
-    }
-  }
+  const refs = /^\s*\[(?:\\.|[^\]\\])+\]:\s*(<[^<>\r\n]*>|\S+)/gm
+  for (const match of text.matchAll(refs)) yield destination(match[1])
 }
 
 function checkLinks(path, text, paths) {

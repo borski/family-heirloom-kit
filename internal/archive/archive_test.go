@@ -119,21 +119,75 @@ func TestNormalizedRequiredAndOptionalText(t *testing.T) {
 }
 
 func TestPrivacyPunctuationClasses(t *testing.T) {
-	a, err := Read([]byte(`{"title":"The keeper’s note","privateTerms":["Anne‑Marie","D’Angelo"],
+	a, err := Read([]byte(`{"title":"The keeper’s note","privateTerms":["Anne‑Marie","D’Angelo","Robert \"Bob\" Lee"],
 		"people":[{"id":"a","name":"Daniel O'Connor","living":true}]}`))
 	if err != nil || a.Title.EN != "The keeper’s note" {
 		t.Fatal("public punctuation changed", err)
 	}
-	for _, c := range "'’‘ʼ′" {
+	for _, c := range "'’‘ʼ′`´ʻʽ‛׳ꞌ" {
 		for _, text := range []string{"Daniel O" + string(c) + "Connor", "D" + string(c) + "Angelo"} {
 			if a.clean(text) != marker || a.Check(text) == nil {
 				t.Fatal("missed apostrophe variant", text)
 			}
 		}
 	}
-	for _, c := range "-‐‑" {
+	for _, c := range "-‐‑‒\u2013\u2014―−" {
 		if s := "Anne" + string(c) + "Marie"; a.clean(s) != marker || a.Check(s) == nil {
 			t.Fatal("missed hyphen variant", s)
+		}
+	}
+	for _, c := range `"“”„‟″״«»` {
+		if s := "Robert " + string(c) + "Bob" + string(c) + " Lee"; a.clean(s) != marker || a.Check(s) == nil {
+			t.Fatal("missed quotation variant", s)
+		}
+	}
+}
+
+func TestSurnameEquivalenceInBothDirections(t *testing.T) {
+	for _, pair := range [][2]string{
+		{"Yıldız", "YILDIZ"}, {"İpek", "ipek"}, {"Strauß", "STRAUSS"}, {"STRAẞE", "Strasse"},
+		{"O´Connor", "O`Connor"}, {`Robert “Bob” Lee`, `Robert "Bob" Lee`}, {"Anne\u2013Marie", "Anne-Marie"},
+	} {
+		for i, term := range pair {
+			data, err := json.Marshal(object{"title": "Kept “quotes” " + pair[1-i], "privateTerms": []string{term},
+				"people": []object{{"id": "a", "name": "Public", "living": false}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			a, err := Read(data)
+			if err != nil || a.Title.EN != "Kept “quotes” [private]" || a.Check(pair[1-i]) == nil {
+				t.Fatal("missed spelling or changed public punctuation", term, err)
+			}
+		}
+	}
+}
+
+func TestLivingIsOnlyExemptAsAnAnonymousName(t *testing.T) {
+	for _, protection := range []string{`"privateTerms":["Living"]`, `"privateTerms":[]`} {
+		private := `{"id":"b","name":"Hidden","living":true,"aliases":["M","U","F"]}`
+		if protection == `"privateTerms":[]` {
+			private = strings.Replace(private, `"Hidden"`, `"Living"`, 1)
+		}
+		a, err := Read([]byte(`{"title":"Living",` + protection + `,"people":[
+			{"id":"a","name":"Public","living":false,"sex":"F","bio":"Living M F U"},
+			{"id":"c","name":"Living","living":false,"sex":"M"},` + private + `],
+			"plates":[{"file":"scan.png","caption":"Living","approved":true}]}`))
+		if err != nil || a.Verify() != nil || a.Title.EN != marker || a.Plates[0].Caption.EN != marker ||
+			a.People[0].Bio.EN != "[private] [private] [private] [private]" || a.People[1].Name != marker ||
+			a.People[2].Name != "Living" || a.Check("Living") == nil {
+			t.Fatal("wrong placeholder or missed private text", err)
+		}
+		for _, data := range []string{`{"people":[{"living":false,"name":"Living"}]}`, `{"caption":"Living"}`,
+			`{"bio":{"en":"Living"}}`, `{"other":{"id":"p3","living":true,"name":"Living","sex":"U","parents":[]}}`} {
+			if a.CheckJSON([]byte(data), true) == nil {
+				t.Fatal("misplaced placeholder passed", data)
+			}
+		}
+		ged, err := a.GEDCOM()
+		if err != nil || a.ValidateGEDCOM(ged) != nil || bytes.Count(ged, []byte("1 NAME Living\r\n1 SEX U")) != 1 ||
+			!bytes.Contains(ged, []byte("1 SEX M")) || !bytes.Contains(ged, []byte("1 SEX F")) ||
+			a.ValidateGEDCOM(bytes.Replace(ged, []byte("1 NAME Public"), []byte("1 NAME Living"), 1)) == nil {
+			t.Fatal("invalid structural exemption in GEDCOM", err)
 		}
 	}
 }
