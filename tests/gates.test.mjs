@@ -6,8 +6,41 @@ import { stripExif, assertZeroGPS } from '../gates/exif-strip.mjs'
 import { checkProse, lint } from '../gates/prose-hygiene.mjs'
 import { exportGedcom, validateGedcom } from '../gates/gedcom.mjs'
 import { fromGedcom } from '../importers/from-gedcom.mjs'
-import { validate } from '../lib/archive.mjs'
+import { parseUniqueJSON, validate } from '../lib/archive.mjs'
 import demo from '../examples/demo-family/archive.json'
+
+test('JSON key uniqueness is recursive, escape-aware and scoped to each object', () => {
+  for (const raw of [
+    '{"title":"Hidden","title":"Public"}', String.raw`{"people":[{"living":true,"li\u0076ing":false}]}`,
+    '{"people":[{"private":true,"private":false}]}', '{"plates":[{"approved":false,"approved":true}]}',
+    '{"plates":[{"boxes":[{"text":{"en":"Secret","en":"Public"}}]}]}',
+    '{"editions":{"en":{"approved":false,"approved":true}}}', String.raw`{"nested":[[{"a\"b":1,"a\u0022b":2}]]}`
+  ]) expect(() => parseUniqueJSON(raw)).toThrow('Duplicate JSON object key')
+  for (const bad of ['{"a":', '{"x":1}[]', '{{', '[] true', '{"a":[1,]}']) expect(() => parseUniqueJSON(bad)).toThrow()
+  const independent = [{ a: '[{},"a":2]' }, { a: true }]
+  expect(parseUniqueJSON(JSON.stringify(independent))).toEqual(independent)
+})
+
+test('required fields need visible text and empty normalized optional translations are omitted', () => {
+  const source = { title: { en: 'House', es: '\u200b ' }, people: [
+    { id: 'a', name: 'Public', living: false, bio: { en: 'Story', es: '\ufeff' } }
+  ] }
+  const result = redact(validate(source))
+  expect(result.title).toEqual({ en: 'House' })
+  expect(result.people[0].bio).toEqual({ en: 'Story' })
+  for (const field of ['House', 'Public', 'Story']) {
+    expect(() => validate(JSON.parse(JSON.stringify(source).replace(field, ' \u200b\u034f\ufe0f')))).toThrow(/schema/)
+  }
+})
+
+test('compiled name filters fold apostrophes and hyphens without changing public curly punctuation', () => {
+  const source = { people: [{ id: 'a', name: "Daniel O'Connor", living: true }], privateTerms: ['Anne‑Marie', 'D’Angelo'] }
+  const terms = [..."'’‘ʼ′"].flatMap(c => [`Daniel O${c}Connor`, `D${c}Angelo`]).concat([...'-‐‑'].map(c => `Anne${c}Marie`))
+  for (const text of terms) {
+    expect(redact({ ...source, title: `The keeper’s note: ${text}` }).title).toBe('The keeper’s note: [private]')
+    expect(() => assertCleanZeroLeak(text, source)).toThrow(/Private text/)
+  }
+})
 
 test('redaction is deterministic and drops contact fields, private media and unknown life status', () => {
   const source = structuredClone(demo)
@@ -117,6 +150,10 @@ test('legacy named entity prefixes are decoded or rejected without treating JS c
 test('visible HTML joins inline text, skips raw-text decoding and rejects double ampersand references', () => {
   const source = { people: [], privateTerms: ['Demo Finch', 'Eva Álvarez'] }
   for (const html of ['<p>Demo <em>Finch</em></p>', '<p>De<!-- note -->mo <i title=">">F&#105\x3bnch</i></p>',
+    '<svg><script/></svg><p>De<!-- -->mo Finch</p>', '<svg><style/></svg>Demo <b>Finch</b>',
+    '<svg><title>De<!-- -->mo <b>Finch</b></title></svg>',
+    String.raw`<style>b::before{content:"D\65 mo Finch"}</style>`, String.raw`<i style="content:'Demo F\inch'"></i>`,
+    String.raw`<i style="content:'\000044emo\20 Finch'"></i>`, String.raw`<style>p{content:'Demo Finc\h'}</style>`,
     '<p>Eva <b>&#193\x3b</b>lvarez</p>', '<p>Demo<style>i{color:red}</style> Finch</p>',
     '<style title="Demo&#32\x3bFinch"></style>', '<script>const name = "Demo Finch"</script>']) {
     expect(() => checkHTML(html, source)).toThrow(/Private text/)
@@ -141,6 +178,7 @@ test('viewer must have exactly one archive element and only its inner JSON is ex
     expect(() => checkHTML(valid, demo, '{}')).not.toThrow()
     for (const html of [
       `<div ${id}></div>` + island, island + `<script ${id}></script>`, island + valid,
+      island + '<svg><script/></svg>' + valid,
       island.replace('<script ', `<script ${id} `), valid.replace('<script ', '<script title="Demo Finch" '),
       valid.replace('<script ', '<script title="> Demo&#32\x3bFinch" '), valid.replace('type=', 'type="text/plain" type=')
     ]) expect(() => checkHTML(html, demo, '{}')).toThrow()
@@ -163,9 +201,16 @@ test('only complete approved image URLs, including JSON sources, are exempt from
     `<style>i{background:url(${prefix}YQ==)}</style>`, '<p title="DATA:IMAGE/PNG\x3bbase64,YQ==">',
     '<p title="data&#58\x3bimage/png\x3bbase64,YQ==">', `<img src="${plates[0].src}" alt="2023">`
   ]) expect(() => check(text)).toThrow()
-  for (const attr of ['src', 'HREF', 'xlink:href']) {
+  expect(() => check('<iframe SRCDOC="hello"></iframe>')).toThrow(/srcdoc/)
+  for (const attr of ['src', 'HREF', 'xlink:href', 'srcset', 'poster', 'background', 'style']) {
     for (const sep of ['\t', '\r', '\n', '&#9\x3b', '&Tab\x3b', '&NewLine\x3b']) {
       expect(() => check(`<image ${attr}="data:${sep}image/png\x3bbase64,YQ==">`)).toThrow('Unapproved inline image')
+    }
+  }
+  for (const url of [String.raw`d\61 ta:image/`, String.raw`data\:\69mage/`, String.raw`\000064ata:im\61 ge/`, 'da\\\nta:i\tmage/']) {
+    const css = `background:url(${url}png\x3bbase64,YQ==)`
+    for (const tag of [`<style>b{${css}}</style>`, `<i style="${css}"></i>`]) {
+      expect(() => check(tag)).toThrow('Unapproved inline image')
     }
   }
   const viewer = src => {
@@ -261,29 +306,52 @@ test('PNG enforces dimensions, complete bounded IDAT streams and valid scanline 
   }
 })
 
-test('JPEG removes APP and comments across scans, preserves escaped pixel data and rejects malformed lengths', () => {
-  const start = [255, 216, 255, 192, 0, 11, 8, 0, 1, 0, 1, 1, 1, 17, 0]
-  const scan = [255, 218, 0, 8, 1, 1, 0, 0, 63, 0, 14, 255, 0, 15, 255, 208]
+test('JPEG removes APP and comments between decodable scans and consumes exactly the encoded blocks', () => {
+  // The same one-block progressive image and stuffed DC refinement as Go.
+  const dqt = [255, 219, 0, 67, 0, ...Array(64).fill(1)]
+  const table = [1, ...Array(16).fill(0)]
+  const dht = [255, 196, 0, 38, 0, ...table, 16, ...table]
+  const frame = [255, 194, 0, 11, 8, 0, 1, 0, 1, 1, 1, 17, 0]
+  const start = [255, 216, ...dqt, ...frame, ...dht]
+  const dc = [255, 218, 0, 8, 1, 1, 0, 0, 0, 1, 127]
+  const ac = [255, 218, 0, 8, 1, 1, 0, 1, 63, 0, 127]
+  const refine = [255, 218, 0, 8, 1, 1, 0, 0, 0, 16, 255, 0]
   const end = [255, 217]
-  const original = Buffer.from([...start, ...scan, ...scan, ...end])
-  const tagged = Buffer.from([...start, 255, 225, 0, 5, 71, 80, 83, ...scan, 255, 254, 0, 3, 17, ...scan, ...end])
+  const original = Buffer.from([...start, ...dc, ...ac, ...refine, ...end])
+  const tagged = Buffer.from([...start, 255, 225, 0, 5, 71, 80, 83, ...dc, 255, 254, 0, 3, 17, ...ac, ...refine, ...end])
   expect(() => assertZeroGPS(tagged)).toThrow()
   expect(stripExif(tagged)).toEqual(original)
-  assertZeroGPS(original)
+  const sequential = [255, 218, 0, 8, 1, 1, 0, 0, 63, 0]
+  const restart = (rst, last = 63) => Buffer.from([255, 216, ...dqt, 255, 192, 0, 11, 8, 0, 1, 0, 9, 1, 1, 17, 0,
+    ...dht, 255, 221, 0, 4, 0, 1, ...sequential, 63, ...rst, last, ...end])
+  const demo = readFileSync(new URL('../examples/demo-family/portrait-a.jpg', import.meta.url))
+  for (const clean of [original, demo, restart([255, 208])]) {
+    assertZeroGPS(clean)
+    for (const extra of [Buffer.from('hidden non-image bytes'), Buffer.of(0), Buffer.of(255, 0), Buffer.of(255, 208)]) {
+      const bad = Buffer.concat([clean.subarray(0, -2), extra, clean.subarray(-2)])
+      expect(() => stripExif(bad)).toThrow()
+      expect(() => assertZeroGPS(bad)).toThrow()
+    }
+  }
+  for (const bad of [restart([0, 255, 208]), restart([255, 209]), restart([255, 208], 62),
+    [255, 216, ...dqt, ...frame, ...dc, ...end], [255, 216, ...frame, ...dht, ...dc, ...end],
+    [...start, ...dc, 0, ...ac, ...end], [...start, ...dc, ...dc, ...end],
+    [...start, ...dc.slice(0, -1), ...end], [...start, ...dc.slice(0, -1), 191, ...end]]) {
+    expect(() => stripExif(bad)).toThrow()
+  }
   expect(() => stripExif([255, 216, 255, 225, 255, 255])).toThrow()
   for (const header of [[0, 2], [0, 6, 0, 0, 63, 0], [0, 6, 1, 0, 63, 0],
     [0, 8, 2, 1, 0, 0, 63, 0], [0, 10, 2, 1, 0, 2, 0, 0, 63, 0]]) {
     expect(() => stripExif([...start, 255, 218, ...header, 14, ...end])).toThrow('Unsupported or damaged image')
   }
   for (const marker of [0xc0, 0xc1, 0xc2]) {
-    const frame = Buffer.from(original)
-    frame[3] = marker
-    frame.writeUInt16BE(10000, 7)
-    frame.writeUInt16BE(8000, 9)
-    assertZeroGPS(frame)
-    for (const width of [0, 8001]) {
-      frame.writeUInt16BE(width, 9)
-      expect(() => stripExif(frame)).toThrow()
+    const photo = Buffer.from([255, 216, ...frame, ...dqt, ...dht, ...(marker === 0xc2 ? dc : [...sequential, 63]), ...end])
+    photo[3] = marker
+    assertZeroGPS(photo)
+    photo.writeUInt16BE(10000, 7)
+    for (const width of [0, 8000, 8001]) {
+      photo.writeUInt16BE(width, 9)
+      expect(() => stripExif(photo)).toThrow()
     }
   }
 })

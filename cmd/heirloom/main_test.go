@@ -59,7 +59,7 @@ func checkBinding(t *testing.T, pdf bool) {
 	if pdf {
 		files = append(files, "dist/book.pdf")
 	}
-	if len(hashes) != len(files) {
+	if len(hashes) != len(files)+2 || hashes["theme"] == "" || hashes["voice"] == "" {
 		t.Fatal("unexpected book digest list")
 	}
 	for _, name := range files {
@@ -72,8 +72,8 @@ func checkBinding(t *testing.T, pdf bool) {
 func TestCommandFeedback(t *testing.T) {
 	t.Chdir(t.TempDir())
 	for _, tc := range []struct{ args, message string }{
-		{"version", "heirloom v0.2.4"},
-		{"--version", "heirloom v0.2.4"},
+		{"version", "heirloom v0.2.5"},
+		{"--version", "heirloom v0.2.5"},
 		{"init family", "Initialized project in family"},
 		{"dossier init memorial", "Initialized dossier in memorial"},
 	} {
@@ -81,6 +81,10 @@ func TestCommandFeedback(t *testing.T) {
 		if err := run(strings.Fields(tc.args), &out); err != nil || strings.TrimSpace(out.String()) != tc.message {
 			t.Fatal(tc.args, out.String(), err)
 		}
+	}
+	var help bytes.Buffer
+	if err := run([]string{"dossier", "build", "--help"}, &help); err != nil || !strings.Contains(help.String(), "-lang") {
+		t.Fatal("dossier help failed", err, help.String())
 	}
 	for _, line := range strings.Split(usage, "\n")[1:] {
 		if !strings.HasPrefix(line, "  ") {
@@ -153,6 +157,16 @@ func TestDossier(t *testing.T) {
 		if run([]string{"dossier", "build", arg}, io.Discard) == nil || !bytes.Equal(last, read(t, "dist/dossier.pdf")) {
 			t.Fatal("unapproved input replaced the previous edition")
 		}
+	}
+	put(t, "dist/unrelated", []byte("other project"))
+	if err := os.Chmod("dist", 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"dossier", "build"}, io.Discard); err == nil || !strings.Contains(err.Error(), "separate directory") {
+		t.Fatal("accepted unrelated output files", err)
+	}
+	if info, err := os.Stat("dist"); err != nil || info.Mode().Perm() != 0755 {
+		t.Fatal("changed permissions on an unrelated directory", err)
 	}
 }
 
@@ -346,6 +360,12 @@ func TestParallelGatesAndStrip(t *testing.T) {
 	put(t, "manifest.png", append(photo, []byte("GPS")...))
 	put(t, "harbor.jpg", append(read(t, "harbor.jpg"), []byte("extra")...))
 	put(t, "case/scan.txt", []byte("abc"))
+	if err := run([]string{"verify", "--strip", "--write", "--voice=unknown"}, io.Discard); err == nil || !strings.Contains(err.Error(), "voice") {
+		t.Fatal("accepted an invalid voice", err)
+	}
+	if _, err := os.Stat("case/manifest.json"); !os.IsNotExist(err) || !bytes.HasSuffix(read(t, "manifest.png"), []byte("GPS")) {
+		t.Fatal("a mutating gate ran before voice validation")
+	}
 	put(t, "dist/family.ged", []byte("edited"))
 	put(t, "dist/atlas.html", []byte("Demo Finch"))
 	source := read(t, "archive.json")
@@ -398,6 +418,32 @@ func TestBookBindingChecksSourceAndHTML(t *testing.T) {
 	}
 	if err := run([]string{"verify"}, io.Discard); err == nil {
 		t.Fatal("missing book digest passed")
+	}
+}
+
+func TestBuildSettingsSurviveTemplateOverrides(t *testing.T) {
+	t.Chdir(t.TempDir())
+	command(t, "init")
+	put(t, "archive.json", []byte(`{"title":"Coast","people":[{"id":"a","name":"Public","living":false,"personal":"I wrote."}]}`))
+	command(t, "eject", "templates")
+	for _, path := range []string{"templates/site/index.html", "templates/book/book.html", "templates/atlas/atlas.html"} {
+		put(t, path, bytes.ReplaceAll(read(t, path), []byte(`data-theme="{{.Theme}}"`), []byte(`data-theme='{{.Theme}}'`)))
+	}
+	const cover = "templates/book/cover.html"
+	put(t, cover, bytes.ReplaceAll(read(t, cover), []byte(`class="kicker"`), []byte(`class="edition"`)))
+	command(t, "build", "--theme=nordic-clay", "--voice=personal")
+	command(t, "atlas", "--theme=vilna-press")
+	command(t, "verify")
+	const binding = "dist/.heirloom-build.json"
+	original := read(t, binding)
+	for _, setting := range []string{`"theme":"nordic-clay"`, `"voice":"personal"`} {
+		if !bytes.Contains(original, []byte(setting)) {
+			t.Fatal("missing build setting", setting)
+		}
+		put(t, binding, bytes.Replace(original, []byte(setting), []byte(`"invalid":"value"`), 1))
+		if err := run([]string{"verify"}, io.Discard); err == nil {
+			t.Fatal("accepted missing build setting", setting)
+		}
 	}
 }
 

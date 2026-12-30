@@ -1,5 +1,5 @@
 import { assertCleanZeroLeak, redact } from './redact.mjs'
-import { validate } from '../lib/archive.mjs'
+import { parseUniqueJSON, validate } from '../lib/archive.mjs'
 
 const header = [
   '0 HEAD', '1 SOUR HEIRLOOM', '1 SUBM @S1@', '1 GEDC', '2 VERS 5.5.1',
@@ -86,7 +86,7 @@ export function exportGedcom(source) {
 }
 
 if (import.meta.main) {
-  const source = await Bun.file(Bun.argv[2]).json()
+  const source = parseUniqueJSON(await Bun.file(Bun.argv[2]).text())
   if (Bun.argv[3]) validateGedcom(await Bun.file(Bun.argv[3]).text(), source)
   else process.stdout.write(exportGedcom(source))
 }

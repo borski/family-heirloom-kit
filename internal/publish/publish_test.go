@@ -2,12 +2,33 @@ package publish
 
 import (
 	"html/template"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/borski/family-heirloom-kit/internal/archive"
 	"github.com/borski/family-heirloom-kit/internal/assets"
 )
+
+func TestInstallBuildRemovesLatePDF(t *testing.T) {
+	out := t.TempDir()
+	path := filepath.Join(out, "book.pdf")
+	for _, cmd := range []string{"atlas", "build", "build"} {
+		stage := t.TempDir()
+		if cmd == "atlas" {
+			if err := os.WriteFile(path, []byte("late PDF"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := installBuild(cmd, stage, out); err != nil {
+			t.Fatal(cmd, err)
+		}
+		if _, err := os.Stat(path); os.IsNotExist(err) != (cmd == "build") {
+			t.Fatal("wrong PDF state after", cmd, err)
+		}
+	}
+}
 
 func TestViewerIslandPreservesAttributesAndRejectsDuplicateIDs(t *testing.T) {
 	a, err := archive.Read([]byte(`{"title":"Test","people":[{"id":"a","name":"Demo Finch","living":true}]}`))
@@ -22,6 +43,7 @@ func TestViewerIslandPreservesAttributesAndRejectsDuplicateIDs(t *testing.T) {
 		}
 		for _, bad := range []string{
 			`<div ` + id + `></div>` + island, island + `<script ` + id + `></script>`, island + good,
+			island + `<svg><script/></svg>` + good,
 			strings.Replace(island, `<script `, `<script `+id+` `, 1),
 			strings.Replace(good, `<script `, `<script title="Demo Finch" `, 1),
 			strings.Replace(good, `<script `, `<script title="> Demo&#32;Finch" `, 1),
@@ -47,6 +69,10 @@ func TestVisibleHTMLPrivacy(t *testing.T) {
 	}
 	for _, bad := range []string{
 		`<p>Demo <em>Finch</em></p>`, `<p>De<!-- note -->mo <i title=">">F&#105;nch</i></p>`,
+		`<svg><script/></svg><p>De<!-- -->mo Finch</p>`, `<svg><style/></svg>Demo <b>Finch</b>`,
+		`<svg><title>De<!-- -->mo <b>Finch</b></title></svg>`, `<iframe srcdoc="hello"></iframe>`,
+		`<style>b::before{content:"D\65 mo Finch"}</style>`, `<i style="content:'Demo F\inch'"></i>`,
+		`<i style="content:'\000044emo\20 Finch'"></i>`, `<style>p{content:'Demo Finc\h'}</style>`,
 		`<p>Eva <b>&Aacute;</b>lvarez</p>`, `<p>Demo<style>i{color:red}</style> Finch</p>`,
 		`<p>Eva &&Aacute;lvarez</p>`, `<p>Eva &&Dop;emo Finch</p>`, `<p>Eva &&Dopf;emo Finch</p>`,
 		`<style title="Demo&#32;Finch"></style>`, `<script>const name = "Demo Finch"</script>`,
@@ -82,11 +108,19 @@ func TestInlineImagesMustComeFromApprovedPlates(t *testing.T) {
 			t.Fatal("unreviewed image or caption passed", text)
 		}
 	}
-	for _, attr := range []string{"src", "HREF", "xlink:href"} {
+	for _, attr := range []string{"src", "HREF", "xlink:href", "srcset", "poster", "background", "style"} {
 		for _, sep := range []string{"\t", "\r", "\n", "&#9\x3b", "&Tab\x3b", "&NewLine\x3b"} {
 			tag := `<image ` + attr + `="data:` + sep + `image/png` + "\x3bbase64,YQ==\">"
 			if err := checkText(a, "atlas.html", []byte(tag)); err == nil || !strings.Contains(err.Error(), "unapproved inline image") {
 				t.Fatalf("missed URL control %q in %s: %v", sep, attr, err)
+			}
+		}
+	}
+	for _, css := range []string{`url(d\61 ta:image/png;base64,YQ==)`, `url(data\:\69mage/png;base64,YQ==)`,
+		`url(\000064ata:im\61 ge/png;base64,YQ==)`, "url(da\\\nta:i\tmage/png;base64,YQ==)"} {
+		for _, tag := range []string{`<style>b{background:` + css + `}</style>`, `<i style="background:` + css + `"></i>`} {
+			if err := checkText(a, "atlas.html", []byte(tag)); err == nil || !strings.Contains(err.Error(), "unapproved inline image") {
+				t.Fatal("missed CSS image", tag, err)
 			}
 		}
 	}

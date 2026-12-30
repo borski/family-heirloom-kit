@@ -17,10 +17,43 @@ function* files(root, prefix = '') {
   }
 }
 
-function checkLinks(path, text, paths) {
-  const refs = /\]\(\s*(?:<([^>]+)>|([^\s)]+))|^\s*\[[^\]]+\]:\s*(\S+)|\b(?:src|href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+))/gim
+function destination(text) {
+  if (text.startsWith('<')) return text.slice(1).split('>', 1)[0]
+  let depth = 0
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]
+    if (/\s/.test(c) || (c === ')' && !depth)) return text.slice(0, i)
+    if (c === '(') depth++
+    if (c === ')') depth--
+  }
+  return text
+}
+
+function* candidates(text) {
+  // Keep the comma inside a data URL, but skip descriptors such as 2x.
+  while ((text = text.replace(/^[,\s]+/, ''))) {
+    const [url] = text.match(/^(?:data:\S*|[^,\s]+)/i)
+    yield url
+    text = text.slice(url.length)
+    if (!url.endsWith(',')) text = text.replace(/^[^,]*/, '')
+  }
+}
+
+function* references(text) {
+  for (const m of text.matchAll(/\]\(\s*/g)) yield destination(text.slice(m.index + m[0].length))
+  const refs = /^\s*\[[^\]]+\]:\s*(\S+)|\b(src|href|srcset)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+))/gim
   for (const match of text.matchAll(refs)) {
-    const ref = match[1] ?? match[2] ?? match[3] ?? decodeEntities(match[4] ?? match[5] ?? match[6]).trim()
+    if (match[1]) yield match[1]
+    else {
+      const value = decodeEntities(match[3] ?? match[4] ?? match[5]).trim()
+      if (match[2].toLowerCase() === 'srcset') yield* candidates(value)
+      else yield value
+    }
+  }
+}
+
+function checkLinks(path, text, paths) {
+  for (const ref of references(text)) {
     if (/^(?:https?:|mailto:|data:)/i.test(ref)) continue
     const relative = decodeURIComponent(ref.split(/[?#]/)[0])
     if (!relative) continue

@@ -88,6 +88,8 @@ func stripPNG(data []byte, pixels *bytes.Buffer) []byte {
 func stripJPEG(data []byte) []byte {
 	out := bytes.Clone(data[:2])
 	data = data[2:]
+	var frame jpegFrame
+	var scanned bool
 	for len(data) >= 2 && data[0] == 0xff {
 		marker := data[1]
 		if marker == 0xff {
@@ -95,6 +97,9 @@ func stripJPEG(data []byte) []byte {
 			continue
 		}
 		if marker == 0xd9 {
+			if !scanned || !frame.complete() {
+				return nil
+			}
 			return append(out, data[:2]...)
 		}
 		if len(data) < 4 {
@@ -106,20 +111,20 @@ func stripJPEG(data []byte) []byte {
 		}
 		switch marker {
 		case 0xda:
-			// Escaped bytes and restart markers belong to this scan. Resume
-			// parsing segments after it, including between progressive scans.
-			for end+1 < len(data) {
-				if data[end] != 0xff {
-					end++
-					continue
-				}
-				if next := data[end+1]; next != 0 && (next < 0xd0 || next > 0xd7) {
-					break
-				}
-				end += 2
+			// image/jpeg tolerates extra bytes before a marker. Only retain
+			// entropy bytes consumed by the expected number of image blocks.
+			n := frame.scan(data[4:end], data[end:])
+			if n <= 0 {
+				return nil
 			}
+			end += n
+			scanned = true
 			out = append(out, data[:end]...)
 		case 0xc0, 0xc1, 0xc2, 0xc4, 0xdb, 0xdd:
+			if !frame.segment(marker, data[4:end]) {
+				return nil
+			}
+			scanned = false
 			out = append(out, data[:end]...)
 		default:
 			if marker != 0xfe && (marker < 0xe0 || marker > 0xef) {

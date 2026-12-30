@@ -27,15 +27,74 @@ type row struct {
 	Bytes  int    `json:"bytes"`
 }
 
-var refs = regexp.MustCompile(`(?im)\]\(\s*(?:<([^>]+)>|([^\s)]+))|^\s*\[[^]]+\]:\s*(\S+)|\b(?:src|href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+))`)
+var refs = regexp.MustCompile(`(?im)^\s*\[[^]]+\]:\s*(\S+)|\b(src|href|srcset)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+))`)
+var markdown = regexp.MustCompile(`\]\(\s*`)
 var remote = regexp.MustCompile(`(?i)^(https?:|mailto:|data:)`)
 
-func links(name string, data []byte, paths map[string]bool) error {
-	for _, m := range refs.FindAllStringSubmatch(string(data), -1) {
-		ref := strings.Join(m[1:4], "")
-		if ref == "" {
-			ref = strings.TrimSpace(html.UnescapeString(strings.Join(m[4:], "")))
+func destination(s string) string {
+	if strings.HasPrefix(s, "<") {
+		url, _, _ := strings.Cut(s[1:], ">")
+		return url
+	}
+	depth := 0
+	for i, c := range s {
+		switch c {
+		case '(':
+			depth++
+		case ')':
+			if depth == 0 {
+				return s[:i]
+			}
+			depth--
+		case ' ', '\t', '\r', '\n', '\f':
+			return s[:i]
 		}
+	}
+	return s
+}
+
+// A data URL can contain a comma. Its first whitespace ends the URL,
+// not the comma between its media type and payload.
+func candidates(s string) []string {
+	var urls []string
+	for s = strings.TrimLeft(s, ", \t\r\n\f"); s != ""; s = strings.TrimLeft(s, ", \t\r\n\f") {
+		delimiters := ", \t\r\n\f"
+		if len(s) >= 5 && strings.EqualFold(s[:5], "data:") {
+			delimiters = delimiters[1:]
+		}
+		end := strings.IndexAny(s, delimiters)
+		if end < 0 {
+			return append(urls, s)
+		}
+		url := s[:end]
+		urls = append(urls, url)
+		s = s[end:]
+		if !strings.HasSuffix(url, ",") {
+			_, s, _ = strings.Cut(s, ",")
+		}
+	}
+	return urls
+}
+
+func links(name string, data []byte, paths map[string]bool) error {
+	text := string(data)
+	var urls []string
+	for _, m := range markdown.FindAllStringIndex(text, -1) {
+		urls = append(urls, destination(text[m[1]:]))
+	}
+	for _, m := range refs.FindAllStringSubmatch(text, -1) {
+		if m[1] != "" {
+			urls = append(urls, m[1])
+			continue
+		}
+		value := strings.TrimSpace(html.UnescapeString(strings.Join(m[3:], "")))
+		if strings.EqualFold(m[2], "srcset") {
+			urls = append(urls, candidates(value)...)
+		} else {
+			urls = append(urls, value)
+		}
+	}
+	for _, ref := range urls {
 		if remote.MatchString(ref) {
 			continue
 		}

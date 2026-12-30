@@ -18,6 +18,7 @@ function mountIntake(footer, tr, previous) {
   const form = footer.querySelector('#intake')
   form.onsubmit = async event => {
     event.preventDefault()
+    if (form.querySelector('button').disabled) return
     const photo = form.querySelector('input').files[0]
     const story = form.querySelector('textarea').value.trim()
     const status = form.querySelector('output')
@@ -29,7 +30,8 @@ function mountIntake(footer, tr, previous) {
       status.textContent = tr('Choose a JPEG or PNG up to 5 MiB.', 'Elige un archivo JPEG o PNG de hasta 5 MiB.')
       return
     }
-    form.querySelector('button').disabled = true
+    const controls = form.querySelectorAll('input, textarea, button')
+    for (const control of controls) control.disabled = true
     try {
       const response = await fetch('/upload', { method: 'POST', body: photo || story,
         headers: { 'X-Owner-Consent': 'yes', 'Content-Type': photo?.type || 'text/plain' } })
@@ -39,7 +41,7 @@ function mountIntake(footer, tr, previous) {
     } catch {
       status.textContent = tr('Could not confirm receipt.', 'No se pudo confirmar la recepción.')
     } finally {
-      form.querySelector('button').disabled = false
+      for (const control of controls) control.disabled = false
     }
   }
 }

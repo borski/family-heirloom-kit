@@ -95,7 +95,7 @@ func ImportVault(dir string) ([]byte, error) {
 			}
 			fields[pair[1]] = unquoteField(pair[2])
 		}
-		if fields["type"] != "person" && fields["name"] == "" {
+		if kind, typed := fields["type"]; kind != "person" && (typed || fields["name"] == "") {
 			return nil
 		}
 		if fields["id"] == "" {

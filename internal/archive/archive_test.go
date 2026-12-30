@@ -24,6 +24,62 @@ func demo(t *testing.T) Archive {
 	return a
 }
 
+func TestDuplicateJSONKeys(t *testing.T) {
+	for _, raw := range []string{
+		`{"title":"Hidden","title":"Public","people":[]}`,
+		`{"title":"House","people":[{"id":"a","name":"A","living":true,"li\u0076ing":false}]}`,
+		`{"people":[{"private":true,"private":false}]}`,
+		`{"plates":[{"approved":false,"approved":true}]}`,
+		`{"plates":[{"boxes":[{"text":{"en":"Secret","en":"Public"}}]}]}`,
+		`{"nested":[[{"a\"b":1,"a\u0022b":2}]]}`,
+	} {
+		if _, err := Read([]byte(raw)); err == nil || err.Error() != "duplicate JSON object key" {
+			t.Fatal("expected an explicit duplicate key error", err)
+		}
+	}
+	for _, raw := range []string{`{"a":`, `{"x":1}[]`, `{{`, `[] true`, `{"a":[1,]}`} {
+		if err := CheckJSONKeys([]byte(raw)); err == nil {
+			t.Fatal("invalid JSON passed", raw)
+		}
+	}
+	if err := CheckJSONKeys([]byte(`[{"a":"[{},\"a\":2]"},{"a":true}]`)); err != nil {
+		t.Fatal("independent keys or punctuation in text", err)
+	}
+}
+
+func TestNormalizedRequiredAndOptionalText(t *testing.T) {
+	const data = `{"title":{"en":"House","es":"\u200b "},"people":[{"id":"a","name":"Public","living":false,"bio":{"en":"Story","es":"\ufeff"}}]}`
+	a, err := Read([]byte(data))
+	if err != nil || a.Title.ES != "" || a.People[0].Bio.ES != "" {
+		t.Fatal("empty optional translation survived", err)
+	}
+	for _, field := range []string{"House", "Public", "Story"} {
+		if _, err := Read([]byte(strings.Replace(data, field, ` \u200b\u034f\ufe0f`, 1))); err == nil {
+			t.Fatal("empty normalized field passed", field)
+		}
+	}
+}
+
+func TestPrivacyPunctuationClasses(t *testing.T) {
+	a, err := Read([]byte(`{"title":"The keeper’s note","privateTerms":["Anne‑Marie","D’Angelo"],
+		"people":[{"id":"a","name":"Daniel O'Connor","living":true}]}`))
+	if err != nil || a.Title.EN != "The keeper’s note" {
+		t.Fatal("public punctuation changed", err)
+	}
+	for _, c := range "'’‘ʼ′" {
+		for _, text := range []string{"Daniel O" + string(c) + "Connor", "D" + string(c) + "Angelo"} {
+			if a.clean(text) != marker || a.Check(text) == nil {
+				t.Fatal("missed apostrophe variant", text)
+			}
+		}
+	}
+	for _, c := range "-‐‑" {
+		if s := "Anne" + string(c) + "Marie"; a.clean(s) != marker || a.Check(s) == nil {
+			t.Fatal("missed hyphen variant", s)
+		}
+	}
+}
+
 func TestRecursiveRedaction(t *testing.T) {
 	a, err := Read([]byte(`{
 		"title":"A blue pin", "privateTerms":["blue pin"],
@@ -300,6 +356,9 @@ func TestVault(t *testing.T) {
 	for name, note := range map[string]string{
 		"a.md": "---\ntype: person\nname: Ari\nliving: false\nborn: 1820\ndied: 1890\n---\nUnreviewed story",
 		"b.md": "---\nname: Bo\nparents: [a]\n---\n",
+		"c.md": "---\ntype: place\nname: Unreviewed place\nliving: false\n---\n",
+		"d.md": "---\ntype: 'source'\nname: Unreviewed record\n---\n",
+		"e.md": "---\ntype:\nname: Unreviewed type\n---\n",
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(note), 0600); err != nil {
 			t.Fatal(err)

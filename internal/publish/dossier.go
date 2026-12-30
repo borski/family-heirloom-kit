@@ -29,6 +29,9 @@ type memorial struct {
 var language = regexp.MustCompile(`^[a-z]{2,3}(-[a-zA-Z0-9]{2,8})*$`)
 
 func readMemorial(data []byte, lang string) (archive.Archive, memorial, error) {
+	if err := archive.CheckJSONKeys(data); err != nil {
+		return archive.Archive{}, memorial{}, err
+	}
 	var input struct {
 		Archive  json.RawMessage
 		Editions map[string]memorial
@@ -67,7 +70,7 @@ func readMemorial(data []byte, lang string) (archive.Archive, memorial, error) {
 		}
 	}
 	for _, s := range required {
-		if strings.TrimSpace(s) == "" {
+		if !archive.HasText(s) {
 			return a, m, errors.New("missing dossier text")
 		}
 		if err := a.Check(s); err != nil {
@@ -196,9 +199,6 @@ func Dossier(dir, theme, lang string) error {
 	if info, err := os.Lstat(out); err != nil || !info.IsDir() {
 		return errors.New("dist must be a dedicated directory, not a link")
 	}
-	if err := os.Chmod(out, 0700); err != nil {
-		return err
-	}
 	entries, err := os.ReadDir(out)
 	if err != nil {
 		return err
@@ -207,6 +207,9 @@ func Dossier(dir, theme, lang string) error {
 		if entry.Name() != "dossier.pdf" || !entry.Type().IsRegular() {
 			return errors.New("use a separate directory for the dossier")
 		}
+	}
+	if err := os.Chmod(out, 0700); err != nil {
+		return err
 	}
 	stage, err := os.MkdirTemp(dir, ".checks-memorial-*")
 	if err != nil {

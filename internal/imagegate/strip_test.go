@@ -36,6 +36,54 @@ func TestStrip(t *testing.T) {
 	}
 }
 
+func TestJPEGConsumesExactlyTheScan(t *testing.T) {
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, image.NewGray(image.Rect(0, 0, 17, 13)), nil); err != nil {
+		t.Fatal(err)
+	}
+	// One grayscale block. Each table assigns the one-bit code 0 to symbol
+	// zero. The last scan refines the DC coefficient with a stuffed FF byte.
+	dqt := append([]byte{255, 219, 0, 67, 0}, bytes.Repeat([]byte{1}, 64)...)
+	table := append([]byte{1}, make([]byte, 16)...)
+	dht := bytes.Join([][]byte{{255, 196, 0, 38, 0}, table, {16}, table}, nil)
+	prefix := bytes.Join([][]byte{{255, 216}, dqt, {255, 194, 0, 11, 8, 0, 1, 0, 1, 1, 1, 17, 0}, dht}, nil)
+	dc := []byte{255, 218, 0, 8, 1, 1, 0, 0, 0, 1, 127}
+	ac := []byte{255, 218, 0, 8, 1, 1, 0, 1, 63, 0, 127}
+	refine := []byte{255, 218, 0, 8, 1, 1, 0, 0, 0, 16, 255, 0}
+	eoi := []byte{255, 217}
+	progressive := bytes.Join([][]byte{prefix, dc, ac, refine, eoi}, nil)
+	tagged := bytes.Join([][]byte{prefix, dc, {255, 254, 0, 4, 1, 2}, ac, refine, eoi}, nil)
+	if got, err := Strip(tagged); err != nil || !bytes.Equal(got, progressive) {
+		t.Fatal("failed to strip between scans", err)
+	}
+	restart := bytes.Join([][]byte{prefix, {255, 221, 0, 4, 0, 1}, {255, 218, 0, 8, 1, 1, 0, 0, 63, 0, 63, 255, 208, 63}, eoi}, nil)
+	restart[2+len(dqt)+1] = 192
+	restart[2+len(dqt)+8] = 9
+	for _, clean := range [][]byte{buf.Bytes(), progressive, restart} {
+		got, err := Strip(clean)
+		if err != nil || !bytes.Equal(got, clean) {
+			t.Fatal("changed a clean JPEG", err)
+		}
+		for _, extra := range [][]byte{[]byte("hidden non-image bytes"), {0}, {255, 0}, {255, 208}} {
+			bad := bytes.Join([][]byte{clean[:len(clean)-2], extra, eoi}, nil)
+			if _, err := Strip(bad); err == nil {
+				t.Fatal("accepted unconsumed entropy bytes")
+			}
+		}
+	}
+	for _, bad := range [][]byte{
+		bytes.Replace(progressive, dht, nil, 1), bytes.Replace(progressive, dqt, nil, 1),
+		bytes.Replace(progressive, ac, append([]byte("extra"), ac...), 1),
+		bytes.Replace(restart, []byte{255, 208}, []byte{0, 255, 208}, 1),
+		bytes.Replace(restart, []byte{255, 208}, []byte{255, 209}, 1),
+		bytes.Replace(restart, []byte{63, 255, 217}, []byte{62, 255, 217}, 1),
+	} {
+		if _, err := Strip(bad); err == nil {
+			t.Fatal("accepted invalid table, padding, scan or restart marker")
+		}
+	}
+}
+
 func TestPNGRequiresOneCompleteIDATStream(t *testing.T) {
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {

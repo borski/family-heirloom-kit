@@ -106,6 +106,14 @@ func normalize(text string) string {
 	}, text))
 }
 
+// HasText requires a visible value after publication normalization.
+func HasText(text string) bool { return strings.TrimSpace(normalize(text)) != "" }
+
+var punctuation = strings.NewReplacer(
+	"'", "['’‘ʼ′]", "’", "['’‘ʼ′]", "‘", "['’‘ʼ′]", "ʼ", "['’‘ʼ′]", "′", "['’‘ʼ′]",
+	"-", "[-‐‑]", "‐", "[-‐‑]", "‑", "[-‐‑]",
+)
+
 func filters(source object, eligible map[string]bool) ([]filter, error) {
 	terms := map[string]bool{}
 	var walk func(any, bool)
@@ -173,7 +181,7 @@ func filters(source object, eligible map[string]bool) ([]filter, error) {
 		}
 		parts := strings.Fields(term)
 		for i := range parts {
-			parts[i] = regexp.QuoteMeta(parts[i])
+			parts[i] = punctuation.Replace(regexp.QuoteMeta(parts[i]))
 		}
 		// An invisible separator may have been the only gap between names.
 		re, err := regexp.Compile(`(?i)` + strings.Join(parts, `(?:[\s\p{Z}\x0b\x85]+)?`))

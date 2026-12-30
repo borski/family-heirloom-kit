@@ -128,7 +128,7 @@ function exercise() {
   }
 }
 
-function exerciseIntake() {
+async function exerciseIntake() {
   const $ = selector => document.querySelector(selector)
   const form = $('#intake')
   $('footer details').open = true
@@ -139,6 +139,16 @@ function exerciseIntake() {
     if ($('#intake') !== form || !$('footer details').open || $('footer summary').textContent !== label ||
       $('#intake textarea').value !== 'A draft <story> & notes' || !$('#intake input[type=checkbox]').checked) return
   }
+  // No network. Hold a mocked response open across a language switch.
+  let finish
+  window.fetch = () => new Promise(resolve => { finish = () => resolve({ status: 202 }) })
+  const controls = [...form.querySelectorAll('input, textarea, button')]
+  form.requestSubmit()
+  $('#language').click()
+  if ($('#intake') !== form || controls.length !== 4 || !controls.every(c => c.disabled)) return
+  finish()
+  await Promise.resolve()
+  if (controls.some(c => c.disabled) || $('#intake textarea').value || $('#intake input[type=checkbox]').checked) return
   document.body.dataset.result = 'pass'
 }
 
@@ -170,7 +180,7 @@ try {
   writeFileSync(path, mono)
   const dom = chrome(['--disable-webgl', '--dump-dom', pathToFileURL(path).href])
   if (!dom.includes('id="person"') || dom.includes('id="language"')) throw new Error('Monolingual viewer')
-  // Simulate the private HTTPS gate in the disposable copy only. Never submit.
+  // Simulate the private HTTPS gate in the disposable copy with a mocked fetch.
   const viewer = join(dir, 'viewer.js')
   writeFileSync(viewer, readFileSync(viewer, 'utf8').replace("location.protocol === 'https:'", "location.protocol === 'file:'"))
   writeFileSync(path, mono.replace(/"untranslated":/g, '"es":')

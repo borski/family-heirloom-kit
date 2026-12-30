@@ -13,7 +13,7 @@ export function auditHTML(html) {
   }
   for (const [i, [, sheet]] of sheets.entries()) {
     const plain = sheet.replace(/<[^>]*>/g, '').replace(/&[^&\s]{1,7}\x3b/g, ' ')
-    if (plain.length > 1950 || /<h[12]>[^<]{121}/.test(sheet) || /<img(?! src="data:image\/)/.test(sheet)) {
+    if ([...plain].length > 1950 || /<h[12]>[^<]{121}/u.test(sheet) || /<img(?! src="data:image\/)/.test(sheet)) {
       throw new Error(`Page ${i + 1} exceeds the print budget or uses an external plate`)
     }
   }

@@ -76,10 +76,23 @@ func TestReviewedMemorial(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, change := range [][2]string{
+		{`"archive": {`, `"archive": {}, "archive": {`},
+		{`"living": false`, `"living": true, "living": false`},
+		{`"en": {`, `"en": {"approved": false,`},
+		{`"es": {`, `"es": {"appr\u006fved": false,`},
+		{`"en": {`, `"en": {"Approved": false,`},
+	} {
+		changed := bytes.Replace(data, []byte(change[0]), []byte(change[1]), 1)
+		if _, _, err := readMemorial(changed, "en"); err == nil || err.Error() != "duplicate JSON object key" {
+			t.Fatal("expected duplicate key failure before decoding dossier", err)
+		}
+	}
+	for _, change := range [][2]string{
 		{`"living": false`, `"living": true`},
 		{`"died": 2014,`, ``},
 		{`"approved": true`, `"approved": false`},
 		{`"title": "In remembrance"`, `"title": " "`},
+		{`"title": "In remembrance"`, `"title": "\u200b"`},
 		{`"summary":`, `"unexpected":`},
 		{`"timeline": [`, `"timeline": [["only one column"],`},
 		{`"archive": {`, `"archive": {"privateTerms":["Dear Registrar"],`},

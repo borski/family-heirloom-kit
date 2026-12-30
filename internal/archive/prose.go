@@ -28,9 +28,16 @@ func (p Person) Story(voice string) string {
 	return ""
 }
 
-func (a Archive) Prose(voice string) error {
+func CheckVoice(voice string) error {
 	if voice != "personal" && voice != "chronicle" {
 		return errors.New("voice must be personal or chronicle")
+	}
+	return nil
+}
+
+func (a Archive) Prose(voice string) error {
+	if err := CheckVoice(voice); err != nil {
+		return err
 	}
 	var issues []string
 	narrator := false

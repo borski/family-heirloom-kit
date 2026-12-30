@@ -39,7 +39,7 @@ export function fromVault(dir) {
       if (Object.hasOwn(fields, pair[1])) throw new Error('Duplicate vault field')
       fields[pair[1]] = unquote(pair[2])
     }
-    if (fields.type !== 'person' && !fields.name) continue
+    if (fields.type !== 'person' && (Object.hasOwn(fields, 'type') || !fields.name)) continue
     const person = {
       id: fields.id || basename(path, '.md'),
       name: fields.name || 'Unknown',

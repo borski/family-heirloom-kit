@@ -119,13 +119,47 @@ test('intake checks the selected photo before attempting a request', async () =>
     return { status: 202 }
   })
   const controls = { input: { files: [] }, textarea: { value: '' }, output: {}, button: {} }
-  const form = { querySelector: key => controls[key], reset() {} }
+  const form = { querySelector: key => controls[key], querySelectorAll: () => Object.values(controls), reset() {} }
   mount({ insertAdjacentHTML() {}, querySelector: () => form }, en => en)
   for (const [type, size] of [['image/gif', 12], ['image/png', 0], ['image/jpeg', 5242881], ['image/png', 5242880]]) {
     controls.input.files = [{ type, size }]
     await form.onsubmit({ preventDefault() {} })
   }
   expect(sent).toEqual([{ type: 'image/png', size: 5242880 }])
+})
+
+test('intake locks the draft, file and consent until success or failure settles', async () => {
+  const source = await Bun.file(new URL('../site/intake.js', import.meta.url)).text()
+  for (const status of [202, 503]) {
+    let finish
+    let requests = 0
+    let resets = 0
+    const mount = new Function('fetch', `${source}\nreturn mountIntake`)(() => {
+      requests++
+      return new Promise(resolve => { finish = () => resolve({ status }) })
+    })
+    const fields = { input: { files: [] }, consent: { checked: true }, textarea: { value: 'Draft' }, button: {} }
+    const controls = Object.values(fields)
+    const form = {
+      querySelector: key => fields[key] ?? {},
+      querySelectorAll: selector => {
+        expect(selector).toBe('input, textarea, button')
+        return controls
+      },
+      reset() { resets++ }
+    }
+    mount({ insertAdjacentHTML() {}, querySelector: () => form }, en => en)
+    const event = { preventDefault() {} }
+    const submitted = form.onsubmit(event)
+    expect(controls.every(c => c.disabled)).toBe(true)
+    await form.onsubmit(event)
+    expect(requests).toBe(1)
+    expect(resets).toBe(0)
+    finish()
+    await submitted
+    expect(resets).toBe(status === 202 ? 1 : 0)
+    expect(controls.every(c => !c.disabled)).toBe(true)
+  }
 })
 
 test('upload enforces origin, rights, size, type, quarantine and no retrieval', async () => {

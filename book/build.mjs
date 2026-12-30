@@ -111,6 +111,8 @@ export async function buildBook(config, { archive, source, archiveDigest } = loa
       auditPDF(readFileSync(pdf).toString('latin1'), pages.length, en(archive.title))
       digests['book.pdf'] = hash(pdf)
     }
+    digests.theme = config.theme
+    digests.voice = config.voice
     writeFileSync(join(stage, '.heirloom-build.json'), JSON.stringify(digests) + '\n', { mode: 0o600 })
   })
 }

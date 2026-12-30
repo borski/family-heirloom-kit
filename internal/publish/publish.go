@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -93,11 +94,37 @@ func images(a archive.Archive, dir string, verify, strip bool) ([]string, error)
 	return src, errors.Join(issues...)
 }
 
-var pageTheme = regexp.MustCompile(`<html\b[^>]*\bdata-theme="([^"]+)"`)
 var imageURL = regexp.MustCompile(`(?i)data:image/`)
 var tagAttribute = regexp.MustCompile(`[\s/]([^\s"'<>/=]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]*))?`)
 var urlControls = strings.NewReplacer("\t", "", "\r", "", "\n", "")
 var ambiguousEntity = regexp.MustCompile(`&&[a-zA-Z][a-zA-Z0-9]*\x3b`)
+var cssEscape = regexp.MustCompile(`\\(?:[0-9a-fA-F]{1,6}(?:\r\n|[\t\r\n\f ])?|\r\n?|[\n\f]|.)`)
+
+func checkCSS(a archive.Archive, text string, approved map[string]bool) error {
+	decoded := cssEscape.ReplaceAllStringFunc(text, func(escape string) string {
+		value := escape[1:]
+		if strings.ContainsAny(value[:1], "\r\n\f") {
+			return ""
+		}
+		if n, err := strconv.ParseUint(strings.TrimRight(value, "\t\r\n\f "), 16, 32); err == nil {
+			if n == 0 {
+				return "\ufffd"
+			}
+			return string(rune(n))
+		}
+		return value
+	})
+	if strings.ContainsAny(decoded, "\t\r\n") {
+		if _, err := withoutPixels([]byte(urlControls.Replace(decoded)), approved); err != nil {
+			return err
+		}
+	}
+	compact, err := withoutPixels([]byte(decoded), approved)
+	if err != nil {
+		return err
+	}
+	return a.Check(string(compact))
+}
 
 // Only the exact stripped plate bytes are exempt from text checks. Inspect
 // every URL, including CSS, alternate attributes and entity-encoded prefixes.
@@ -146,6 +173,9 @@ func viewerIsland(data []byte) (payload, rest []byte, err error) {
 			// Preserve both tags, including every attribute, for the leak scan.
 			return bytes.TrimSpace(data[start:end]), bytes.Join([][]byte{data[:start], data[end:]}, nil), nil
 		case htmltoken.StartTagToken, htmltoken.SelfClosingTagToken:
+			if kind == htmltoken.SelfClosingTagToken {
+				z.NextIsNotRawText()
+			}
 			// The HTML tokenizer drops duplicate keys. Count them on the
 			// original opening tag before accepting its parsed attributes.
 			var ids, types int
@@ -189,8 +219,54 @@ func viewerIsland(data []byte) (payload, rest []byte, err error) {
 // Decode markup only outside raw-text elements. Keep their attributes, and
 // join text nodes so inline markup can't interrupt a private name.
 func checkMarkup(a archive.Archive, data []byte, approved map[string]bool) error {
+	// The tree builder understands foreign content. A bare tokenizer treats
+	// an SVG script or title as HTML raw text and can miss later text nodes.
+	doc, err := htmltoken.Parse(bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	var visible strings.Builder
+	for node := range doc.Descendants() {
+		switch node.Type {
+		case htmltoken.TextNode:
+			switch node.Parent.Data {
+			case "script", "style":
+				continue
+			}
+			visible.WriteString(node.Data)
+		case htmltoken.ElementNode:
+			if node.Data == "style" {
+				var css strings.Builder
+				for child := range node.Descendants() {
+					if child.Type == htmltoken.TextNode {
+						css.WriteString(child.Data)
+					}
+				}
+				if err := checkCSS(a, css.String(), approved); err != nil {
+					return err
+				}
+			}
+			for _, attr := range node.Attr {
+				switch strings.ToLower(attr.Key) {
+				case "srcdoc":
+					return errors.New("srcdoc is not allowed")
+				case "style":
+					if err := checkCSS(a, attr.Val, approved); err != nil {
+						return err
+					}
+				case "src", "href", "xlink:href", "srcset", "poster", "background":
+					url := urlControls.Replace(attr.Val)
+					if imageURL.MatchString(url) && !approved[url] {
+						return errors.New("unapproved inline image")
+					}
+				}
+			}
+		}
+	}
+	// Also inspect the original markup, including comments and attributes
+	// the tree builder discards. Don't expand HTML entities in JS or CSS.
 	z := htmltoken.NewTokenizer(bytes.NewReader(data))
-	var markup, visible strings.Builder
+	var markup strings.Builder
 	var rawText bool
 	for {
 		kind := z.Next()
@@ -205,22 +281,13 @@ func checkMarkup(a archive.Archive, data []byte, approved map[string]bool) error
 		}
 		markup.Write(z.Raw())
 		switch kind {
-		case htmltoken.StartTagToken, htmltoken.SelfClosingTagToken:
+		case htmltoken.StartTagToken:
 			tag := z.Token()
 			rawText = tag.Data == "script" || tag.Data == "style"
-			for _, attr := range tag.Attr {
-				switch attr.Key {
-				case "src", "href", "xlink:href":
-					url := urlControls.Replace(attr.Val)
-					if imageURL.MatchString(url) && !approved[url] {
-						return errors.New("unapproved inline image")
-					}
-				}
-			}
+		case htmltoken.SelfClosingTagToken:
+			z.NextIsNotRawText()
 		case htmltoken.EndTagToken:
 			rawText = false
-		case htmltoken.TextToken:
-			visible.Write(z.Text())
 		}
 	}
 	if ambiguousEntity.MatchString(markup.String()) {
@@ -327,8 +394,8 @@ func freshPDF(input, out string) error {
 
 // Bind the actual source bytes used for this build, not a later reread of
 // archive.json. Both builders write the same compact, filename-keyed JSON.
-func bookDigests(source []byte, dir string, pdf bool) ([]byte, error) {
-	hashes := map[string]string{"archive.json": fmt.Sprintf("%x", sha256.Sum256(source))}
+func (r renderer) bookDigests(source []byte, dir string, pdf bool) ([]byte, error) {
+	hashes := map[string]string{"archive.json": fmt.Sprintf("%x", sha256.Sum256(source)), "theme": r.theme, "voice": r.voice}
 	for _, name := range []string{"book.html", "book.pdf"} {
 		if name == "book.pdf" && !pdf {
 			continue
@@ -343,20 +410,46 @@ func bookDigests(source []byte, dir string, pdf bool) ([]byte, error) {
 	return append(data, '\n'), err
 }
 
-func verifyBinding(source []byte, out string, files []string) error {
+func (r *renderer) verifyBinding(source []byte, out string, files []string) error {
 	pdf := slices.Contains(files, "book.pdf")
 	if !pdf && !slices.Contains(files, "book.html") && !slices.Contains(files, binding) {
 		return nil
 	}
-	want, err := bookDigests(source, out, pdf)
+	invalid := errors.New("book.html, book.pdf or archive.json does not match .heirloom-build.json, rebuild the book")
+	got, err := safeio.Read(filepath.Join(out, binding))
+	var fields map[string]string
+	if err != nil || json.Unmarshal(got, &fields) != nil || !slices.Contains(themes, fields["theme"]) || archive.CheckVoice(fields["voice"]) != nil {
+		return invalid
+	}
+	r.theme, r.voice = fields["theme"], fields["voice"]
+	want, err := r.bookDigests(source, out, pdf)
 	if err != nil {
 		return err
 	}
-	got, err := safeio.Read(filepath.Join(out, binding))
-	if err != nil || !bytes.Equal(got, want) {
-		return errors.New("book.html, book.pdf or archive.json does not match .heirloom-build.json, rebuild the book")
+	if !bytes.Equal(got, want) {
+		return invalid
 	}
 	return nil
+}
+
+func pageTheme(data []byte, fallback string) string {
+	z := htmltoken.NewTokenizer(bytes.NewReader(data))
+	for {
+		switch z.Next() {
+		case htmltoken.ErrorToken:
+			return fallback
+		case htmltoken.StartTagToken:
+			tag := z.Token()
+			if tag.Data == "html" {
+				for _, attr := range tag.Attr {
+					if attr.Key == "data-theme" {
+						return attr.Val
+					}
+				}
+			}
+			return fallback
+		}
+	}
 }
 
 // Verify the exact reviewed edition, including images and all text outside
@@ -374,24 +467,20 @@ func (r renderer) verifyEdition(a archive.Archive, out string, files []string) e
 		if strings.HasSuffix(name, ".js") {
 			want, err = r.bundle(a, name)
 		} else {
-			if m := pageTheme.FindSubmatch(got); m != nil {
-				r.theme = string(m[1])
-				if !slices.Contains(themes, r.theme) {
+			page := r
+			if name != "book.html" {
+				page.theme = pageTheme(got, r.theme)
+				if !slices.Contains(themes, page.theme) {
 					return fmt.Errorf("%s: unknown theme", name)
 				}
 			}
 			var doc template.HTML
 			switch name {
 			case "index.html", "full.html":
-				doc, err = r.viewer(a, name == "full.html")
+				doc, err = page.viewer(a, name == "full.html")
 			case "atlas.html":
-				doc, err = r.atlas(a)
+				doc, err = page.atlas(a)
 			case "book.html":
-				if bytes.Contains(got, []byte(`<div class="kicker">Personal edition</div>`)) {
-					r.voice = "personal"
-				} else if bytes.Contains(got, []byte(`<div class="kicker">Chronicle</div>`)) {
-					r.voice = "chronicle"
-				}
 				if err := a.Prose(r.voice); err != nil {
 					return err
 				}
@@ -499,6 +588,9 @@ func Run(cmd string, o Options) error {
 	if !slices.Contains(themes, o.Theme) {
 		return errors.New("unknown theme")
 	}
+	if err := archive.CheckVoice(o.Voice); err != nil {
+		return err
+	}
 	dir, err := filepath.Abs(o.Dir)
 	if err != nil {
 		return err
@@ -541,7 +633,7 @@ func Run(cmd string, o Options) error {
 	defer l.Close()
 	r := renderer{Loader: l, theme: o.Theme, voice: o.Voice, templates: map[string]*template.Template{}}
 	if cmd == "verify" {
-		if err := verifyBinding(data, out, files); err != nil {
+		if err := r.verifyBinding(data, out, files); err != nil {
 			return err
 		}
 		return r.verifyEdition(a, out, files)
@@ -608,7 +700,7 @@ func Run(cmd string, o Options) error {
 				return err
 			}
 		}
-		digests, err := bookDigests(data, stage, cmd == "book")
+		digests, err := r.bookDigests(data, stage, cmd == "book")
 		if err != nil {
 			return err
 		}
@@ -616,6 +708,10 @@ func Run(cmd string, o Options) error {
 			return err
 		}
 	}
+	return installBuild(cmd, stage, out)
+}
+
+func installBuild(cmd, stage, out string) error {
 	built, err := existing(stage)
 	if err != nil {
 		return err
@@ -631,8 +727,10 @@ func Run(cmd string, o Options) error {
 			return err
 		}
 	}
-	if cmd == "build" && slices.Contains(files, "book.pdf") {
-		return os.Remove(filepath.Join(out, "book.pdf"))
+	if cmd == "build" {
+		if err := os.Remove(filepath.Join(out, "book.pdf")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
 	}
 	return nil
 }

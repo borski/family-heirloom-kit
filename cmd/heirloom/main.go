@@ -47,7 +47,7 @@ func run(args []string, out io.Writer) error {
 	cmd, args := args[0], args[1:]
 	switch cmd {
 	case "version", "--version":
-		_, err := fmt.Fprintln(out, "heirloom v0.2.4")
+		_, err := fmt.Fprintln(out, "heirloom v0.2.5")
 		return err
 	case "dossier":
 		if len(args) == 2 && args[0] == "init" {
@@ -65,6 +65,9 @@ func run(args []string, out io.Writer) error {
 		theme := flags.String("theme", "vilna-press", "print theme")
 		lang := flags.String("lang", "en", "approved edition language")
 		if err := flags.Parse(args[1:]); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return nil
+			}
 			return err
 		}
 		if flags.NArg() != 0 {

@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
 import { Database } from 'bun:sqlite'
 import { createHash } from 'node:crypto'
-import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import fs, { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { load, options, read, root, themes } from '../lib/archive.mjs'
+import { stageBuild } from '../lib/output.mjs'
 import { build } from '../site/build.mjs'
 import { auditHTML, measured } from '../book/audit.mjs'
 import { auditPDF, buildBook } from '../book/build.mjs'
@@ -24,13 +25,25 @@ const mode = path => statSync(file(path)).mode & 0o777
 test('the package, CLI and showcase advertise one version and document unlinked GEDCOM exports', () => {
   const read = name => readFileSync(join(root, name), 'utf8')
   const { version } = JSON.parse(read('package.json'))
-  expect(version).toBe('0.2.4')
+  expect(version).toBe('0.2.5')
   expect(read('cmd/heirloom/main.go')).toContain(`heirloom v${version}`)
   for (const page of ['index', 'attribution']) expect(read(`docs-site/${page}.html`)).toContain(`Family Heirloom Kit · ${version}`)
   expect(read('README.md')).toContain('unlinked people and separate branches')
   expect(read('README.md')).not.toContain('requires one connected family')
   expect(read('docs/ARCHIVE-PLAYBOOK.md')).toContain('../README.md#work-together')
   for (const name of ['README.md', 'project/README.md']) expect(read(name)).toContain('\n## Work together\n')
+})
+
+test('all raw archive entry points reject duplicate keys before a last value can grant consent', () => {
+  const input = file('archive.json')
+  writeFileSync(input, '{"title":"House","people":[{"id":"a","name":"Sample","living":true,"living":false}]}')
+  expect(() => load({ input })).toThrow('Duplicate JSON object key')
+  for (const gate of ['redact', 'gedcom']) {
+    const result = Bun.spawnSync([process.execPath, join(root, `gates/${gate}.mjs`), input])
+    expect(result.exitCode).not.toBe(0)
+    expect(result.stdout).toBeEmpty()
+    expect(result.stderr.toString()).toContain('Duplicate JSON object key')
+  }
 })
 
 test('archive, plates and templates must be regular files inside the project', () => {
@@ -204,6 +217,22 @@ test('manifest checks quoted, unquoted and entity-encoded HTML links in UTF-8 pa
   }
 })
 
+test('manifest balances Markdown destinations and checks every local srcset candidate', () => {
+  for (const name of ['scan(1).jpg', 'scan((2)).jpg', 'original.jpg']) writeFileSync(file(name), name)
+  for (const good of ['[a](scan(1).jpg)[b](scan((2)).jpg "title")', '[x](<scan(1).jpg>)',
+    '<source SRCSET="scan(1).jpg 1x, scan((2)).jpg 2x">', '<img srcset="original.jpg, scan&#40\x3b1&#41\x3b.jpg 2x">',
+    '<img srcset="data:image/png\x3bbase64,YQ== 1x, original.jpg 2x">']) {
+    writeFileSync(file('log.md'), good)
+    expect(verifyWave(dir, true)).toHaveLength(4)
+  }
+  for (const bad of ['[a](scan(1).jpg)[b](scan(1).jpg(missing))', '<source srcset="original.jpg 1x, missing.jpg 2x">',
+    '<img srcset="missing.jpg 20w, original.jpg 40w">', '<img srcset=../outside.jpg>',
+    '<img srcset="data:image/png\x3bbase64,YQ==, missing.jpg 2x">']) {
+    writeFileSync(file('log.md'), bad)
+    expect(() => verifyWave(dir, true)).toThrow(/link/)
+  }
+})
+
 test('manifest rejects special entries instead of silently skipping them', () => {
   writeFileSync(file('record.txt'), 'regular')
   expect(Bun.spawnSync(['mkfifo', file('pipe')]).exitCode).toBe(0)
@@ -246,7 +275,11 @@ test('vault preserves private aliases and uses lexical filename order', () => {
 test('vault extracts explicit front matter and never publishes the notebook body', () => {
   writeFileSync(file('a.md'), '---\ntype: person\nname: Ari\nliving: false\nborn: 1820\ndied: 1890\n---\nUnreviewed story')
   writeFileSync(file('b.md'), '---\nname: Bo\nparents: [a]\n---\n')
+  for (const type of ['place', '"source"', '']) {
+    writeFileSync(file(`other${type.length}.md`), `---\ntype: ${type}\nname: Unreviewed\nliving: false\n---\n`)
+  }
   const archive = fromVault(dir)
+  expect(archive.people).toHaveLength(2)
   expect(archive.people[0].died).toBe(1890)
   expect(archive.people[1].living).toBe(true)
   expect(archive.people[1].parents).toEqual(['a'])
@@ -271,7 +304,7 @@ test('all three themes build offline outputs and a US Letter book with both voic
     expect(mode('.heirloom-build.json')).toBe(0o600)
     const hash = path => createHash('sha256').update(readFileSync(path)).digest('hex')
     expect(JSON.parse(text('.heirloom-build.json'))).toEqual({
-      'archive.json': hash(join(root, 'examples/demo-family/archive.json')), 'book.html': hash(file('book.html'))
+      'archive.json': hash(join(root, 'examples/demo-family/archive.json')), 'book.html': hash(file('book.html')), theme, voice
     })
     for (const path of ['book.html', 'atlas.html', 'index.html']) {
       const html = text(path)
@@ -333,7 +366,42 @@ test('standalone book and atlas builds use private modes and drop only stale boo
   expect(mode('.')).toBe(0o700)
   expect(existsSync(file('book.pdf'))).toBe(false)
   for (const path of ['atlas.html', 'atlas.js', 'book.html', '.heirloom-build.json']) expect(mode(path)).toBe(0o600)
-  expect(Object.keys(JSON.parse(text('.heirloom-build.json')))).toEqual(['archive.json', 'book.html'])
+  expect(Object.keys(JSON.parse(text('.heirloom-build.json')))).toEqual(['archive.json', 'book.html', 'theme', 'voice'])
+})
+
+test('Bun holds a private project lock through staging, releases it on error and rejects linked locks', async () => {
+  const out = file('dist')
+  const lock = file('.heirloom.lock')
+  const prepare = () => stageBuild(out, () => {})
+  writeFileSync(lock, '', { mode: 0o644 })
+  await expect(stageBuild(out, async () => {
+    expect(mode('.heirloom.lock')).toBe(0o600)
+    await expect(prepare()).rejects.toThrow(/project lock/)
+    throw new Error('failed preparation')
+  })).rejects.toThrow('failed preparation')
+  expect(existsSync(out)).toBe(false)
+  await stageBuild(out, stage => {
+    mkdirSync(out)
+    writeFileSync(join(out, 'book.pdf'), 'late PDF')
+    writeFileSync(join(stage, 'book.html'), 'approved')
+  })
+  expect(readdirSync(out)).toEqual(['book.html'])
+  writeFileSync(file('unrelated'), 'other', { mode: 0o644 })
+  for (const link of [symlinkSync, linkSync]) {
+    rmSync(lock)
+    link(file('unrelated'), lock)
+    await expect(prepare()).rejects.toThrow()
+    expect(mode('unrelated')).toBe(0o644)
+  }
+})
+
+test('print page and heading budgets count Unicode code points, not UTF-16 units', () => {
+  const audit = (title, body) => auditHTML(`@page { size: letter } @page { margin: 0 }
+    .sheet { break-after: page } height: 11in width: 8.5in
+    <article class="sheet"><h1>${'𠮷'.repeat(title)}</h1>${'𠮷'.repeat(body)}</article>`)
+  expect(audit(120, 1830)).toBe(1)
+  expect(() => audit(121, 0)).toThrow(/budget/)
+  expect(() => audit(120, 1831)).toThrow(/budget/)
 })
 
 test('atlas coordinates stay in fixed decimal notation', async () => {

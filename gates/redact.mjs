@@ -4,6 +4,7 @@ const contact = /^(?:email|phone|address|birthDate|dob|location|contact|notes|pr
 const viewerKey = /^(?:title|people|plates|places|chapters|en|es|id|name|living|sex|parents|spouses|born|died|bio|personal|quote|parentEvidence|source|subjects|role|caption|boxes|src|rect|text|body|lat|lon|note|region|day)$/
 const unspaced = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}\p{Script=Tibetan}]/u
 const normalize = value => value.replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, '').normalize('NFKC')
+export const hasText = value => /[^\s\u0085]/u.test(normalize(value))
 const marker = '[private]'
 const eligibleIds = source => new Set(source.people.filter(person => !hidden(person)).map(person => person.id))
 const publicSubjects = (item, eligible) => (item.subjects ?? []).every(id => eligible.has(id))
@@ -42,6 +43,7 @@ function forbidden(source) {
     const size = [...term].length
     const short = size <= 3 && !unspaced.test(term)
     const pattern = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/[\s\u0085]+/g, '[\\s\\u0085]*')
+      .replace(/['’‘ʼ′]/gu, "['’‘ʼ′]").replace(/[-‐‑]/gu, '[-‐‑]')
     const letter = '[\\p{L}\\p{N}\\p{M}]'
     let left = `(?<!${letter})`
     if (short && size >= 2) {
@@ -157,28 +159,45 @@ function withoutPixels(html, approved) {
   return text + html.slice(offset)
 }
 
+function checkCSS(css, source, approved) {
+  const decoded = css.replace(/\\(?:([\da-f]{1,6})(?:\r\n|[\t\r\n\f ])?|\r\n?|[\n\f]|(.))/giu, (_, hex, literal) => {
+    if (!hex) return literal ?? ''
+    const value = parseInt(hex, 16)
+    return value && value <= 0x10ffff && !(value >= 0xd800 && value <= 0xdfff) ? String.fromCodePoint(value) : '\ufffd'
+  })
+  if (/[\t\r\n]/.test(decoded)) withoutPixels(decoded.replace(/[\t\r\n]/g, ''), approved)
+  assertCleanZeroLeak(withoutPixels(decoded, approved), source)
+}
+
 export function checkHTML(html, source, expected, plates = []) {
   const approved = new Set(plates.map(p => p.src).filter(Boolean))
   if (expected !== undefined) html = viewerIsland(html, expected, source, approved)
   assertCleanZeroLeak(withoutPixels(html, approved), source)
-  let rawText = false
+  let rawText = ''
+  let css = ''
   let pending = ''
   let visible = ''
   const markup = new HTMLRewriter().on('*', {
     element(tag) {
       for (const [key, value] of tag.attributes) {
-        if (!['src', 'href', 'xlink:href'].includes(key)) continue
+        if (key === 'srcdoc') throw new Error('srcdoc is not allowed')
+        if (key === 'style') checkCSS(decodeEntities(value), source, approved)
+        if (!['src', 'href', 'xlink:href', 'srcset', 'poster', 'background'].includes(key)) continue
         const url = decodeEntities(value).replace(/[\t\r\n]/g, '')
         if (/data:image\//i.test(url) && !approved.has(url)) throw new Error('Unapproved inline image')
       }
-      if (tag.tagName === 'script' || tag.tagName === 'style') {
-        rawText = true
-        tag.onEndTag(() => { rawText = false })
+      if (!tag.selfClosing && (tag.tagName === 'script' || tag.tagName === 'style')) {
+        rawText = tag.tagName
+        tag.onEndTag(() => {
+          if (rawText === 'style') checkCSS(css, source, approved)
+          css = rawText = ''
+        })
         tag.setInnerContent('')
       }
     }
   }).onDocument({
     text(chunk) {
+      if (rawText === 'style') css += chunk.text
       if (rawText) return
       pending += chunk.text
       if (chunk.lastInTextNode) {
@@ -187,6 +206,7 @@ export function checkHTML(html, source, expected, plates = []) {
       }
     }
   }).transform(html)
+  if (css) checkCSS(css, source, approved)
   assertCleanZeroLeak(withoutPixels(decodeEntities(markup), approved), source)
   assertCleanZeroLeak(visible, source)
 }
@@ -199,7 +219,7 @@ export function redact(source) {
     if (value && typeof value === 'object') {
       if (value.private || value.living) return '[private]'
       return Object.fromEntries(Object.entries(value)
-        .filter(([key]) => !contact.test(key))
+        .filter(([key, item]) => !contact.test(key) && (key !== 'es' || hasText(item)))
         .map(([key, item]) => [key, clean(item)]))
     }
     return value
@@ -231,4 +251,8 @@ export function redact(source) {
   return output
 }
 
-if (import.meta.main) console.log(JSON.stringify(redact(await Bun.file(Bun.argv[2]).json()), null, 2))
+if (import.meta.main) {
+  const { parseUniqueJSON, validate } = await import('../lib/archive.mjs')
+  const source = validate(parseUniqueJSON(await Bun.file(Bun.argv[2]).text()))
+  console.log(JSON.stringify(redact(source), null, 2))
+}

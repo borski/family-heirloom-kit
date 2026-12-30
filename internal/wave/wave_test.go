@@ -56,6 +56,28 @@ func TestManifestCaseCollision(t *testing.T) {
 	}
 }
 
+func TestBalancedLinksAndSrcset(t *testing.T) {
+	paths := map[string]bool{"scan(1).jpg": true, "scan((2)).jpg": true, "original.jpg": true}
+	for _, good := range []string{
+		`[a](scan(1).jpg)[b](scan((2)).jpg "title")`, `[x](<scan(1).jpg>)`,
+		`<source SRCSET="scan(1).jpg 1x, scan((2)).jpg 2x">`, `<img srcset='original.jpg, scan&#40;1&#41;.jpg 2x'>`,
+		`<img srcset="data:image/png;base64,YQ== 1x, original.jpg 2x">`,
+	} {
+		if err := links("log.md", []byte(good), paths); err != nil {
+			t.Fatal(good, err)
+		}
+	}
+	for _, bad := range []string{
+		`[a](scan(1).jpg)[b](scan(1).jpg(missing))`, `<source srcset="original.jpg 1x, missing.jpg 2x">`,
+		`<img srcset='missing.jpg 20w, original.jpg 40w'>`, `<img srcset=../outside.jpg>`,
+		`<img srcset="data:image/png;base64,YQ==, missing.jpg 2x">`,
+	} {
+		if err := links("log.md", []byte(bad), paths); err == nil {
+			t.Fatal("missed relative reference", bad)
+		}
+	}
+}
+
 func TestManifest(t *testing.T) {
 	root := t.TempDir()
 	put := func(name, text string) {

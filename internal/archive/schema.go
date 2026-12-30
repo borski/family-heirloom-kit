@@ -2,8 +2,10 @@
 package archive
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"math"
 	"regexp"
 	"slices"
@@ -41,6 +43,54 @@ var schema = func() rule {
 
 type object = map[string]any
 
+// CheckJSONKeys runs before unmarshaling. A map or struct has already lost
+// earlier values of a repeated key, including escaped spellings of that key.
+func CheckJSONKeys(data []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	invalid := errors.New("invalid JSON")
+	var value func() error
+	value = func() error {
+		token, err := dec.Token()
+		if err != nil {
+			return invalid
+		}
+		if token != json.Delim('{') && token != json.Delim('[') {
+			return nil
+		}
+		seen := map[string]bool{}
+		for dec.More() {
+			if token == json.Delim('{') {
+				key, err := dec.Token()
+				name, ok := key.(string)
+				if err != nil || !ok {
+					return invalid
+				}
+				// encoding/json also matches struct fields case-insensitively.
+				name = strings.ToUpper(name)
+				if seen[name] {
+					return errors.New("duplicate JSON object key")
+				}
+				seen[name] = true
+			}
+			if err := value(); err != nil {
+				return err
+			}
+		}
+		if _, err := dec.Token(); err != nil {
+			return invalid
+		}
+		return nil
+	}
+	if err := value(); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return invalid
+	}
+	return nil
+}
+
 func (r *rule) matches(value any) bool {
 	if r.Reference != "" {
 		return schema.Defs[strings.TrimPrefix(r.Reference, "#/$defs/")].matches(value)
@@ -60,7 +110,7 @@ func (r *rule) matches(value any) bool {
 	}
 	switch v := value.(type) {
 	case string:
-		return r.Type == "string" && len(strings.TrimSpace(v)) >= r.MinLength &&
+		return r.Type == "string" && (r.MinLength == 0 || HasText(v)) &&
 			(r.Pattern == "" || regexp.MustCompile(r.Pattern).MatchString(v))
 	case float64:
 		return (r.Type == "number" || r.Type == "integer" && math.Trunc(v) == v) && v >= r.Minimum && v <= r.Maximum
@@ -87,6 +137,10 @@ func (r *rule) matches(value any) bool {
 		}
 		for key, item := range v {
 			if child := r.Properties[key]; child != nil {
+				if s, ok := item.(string); key == "es" && ok && strings.TrimSpace(s) != "" && !HasText(s) {
+					delete(v, key)
+					continue
+				}
 				if !child.matches(item) {
 					return false
 				}
@@ -100,6 +154,9 @@ func (r *rule) matches(value any) bool {
 }
 
 func validate(data []byte) (object, error) {
+	if err := CheckJSONKeys(data); err != nil {
+		return nil, err
+	}
 	var source object
 	if err := json.Unmarshal(data, &source); err != nil || !schema.matches(source) {
 		return nil, errors.New("input does not match archive.schema.json")
