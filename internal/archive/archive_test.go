@@ -162,6 +162,22 @@ func TestSurnameEquivalenceInBothDirections(t *testing.T) {
 	}
 }
 
+func TestCombiningDotInLivingNames(t *testing.T) {
+	for _, name := range []string{"İpek", "i\u0307pek"} {
+		for _, spelling := range []string{"İpek", "i\u0307pek", "IPEK", "ıpek"} {
+			title := "For " + spelling
+			a, err := Read([]byte(`{"title":"` + title + `","people":[{"id":"a","name":"` + name + `","living":true}]}`))
+			if err != nil || a.Title.EN != "For [private]" || a.Verify() != nil {
+				t.Fatal("missed dotted I in redaction", name, spelling, err)
+			}
+			a.Title.EN = title
+			if a.Verify() == nil {
+				t.Fatal("missed dotted I in verification", name, spelling)
+			}
+		}
+	}
+}
+
 func TestLivingIsOnlyExemptAsAnAnonymousName(t *testing.T) {
 	for _, protection := range []string{`"privateTerms":["Living"]`, `"privateTerms":[]`} {
 		private := `{"id":"b","name":"Hidden","living":true,"aliases":["M","U","F"]}`
@@ -483,6 +499,13 @@ func TestProse(t *testing.T) {
 		if err := work.Prose(tc.voice); (err == nil) != tc.pass {
 			t.Error(tc, err)
 		}
+	}
+}
+
+func TestProseIdentifiesPrintedChapter(t *testing.T) {
+	a := Archive{Chapters: []Chapter{{Body: Text{EN: "They sailed."}}, {Body: Text{EN: "We sailed."}}}}
+	if err := a.Prose("chronicle"); err == nil || err.Error() != "chapter 3: narrator pronoun" {
+		t.Fatal("wrong printed chapter", err)
 	}
 }
 

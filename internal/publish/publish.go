@@ -96,13 +96,14 @@ func images(a archive.Archive, dir string, verify, strip bool) ([]string, error)
 
 var imageURL = regexp.MustCompile(archive.ImageURLPattern)
 var dataURL = regexp.MustCompile(archive.DataURLPattern)
-var tagAttribute = regexp.MustCompile(`[\s/]([^\s"'<>/=]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]*))?`)
-var listTag = regexp.MustCompile(`^<(/?)li([\s/>])`)
+var tagAttribute = regexp.MustCompile(`[\s/]([^\s"'<>/=]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s>]*))?`)
 var ambiguousEntity = regexp.MustCompile(`&&[a-zA-Z][a-zA-Z0-9]*\x3b`)
 var cssEscape = regexp.MustCompile(`\\(?:[0-9a-fA-F]{1,6}(?:\r\n|[\t\r\n\f ])?|\r\n?|[\n\f]|.)`)
+var cssComment = regexp.MustCompile(`(?s)/\*.*?\*/`)
+var hiddenStyle = regexp.MustCompile(`(?i)display\s*:\s*none|visibility\s*:\s*hidden`)
 
-func checkCSS(a archive.Archive, text string, approved map[string]bool) error {
-	decoded := cssEscape.ReplaceAllStringFunc(text, func(escape string) string {
+func decodeCSS(text string) string {
+	return cssEscape.ReplaceAllStringFunc(text, func(escape string) string {
 		value := escape[1:]
 		if strings.ContainsAny(value[:1], "\r\n\f") {
 			return ""
@@ -115,7 +116,10 @@ func checkCSS(a archive.Archive, text string, approved map[string]bool) error {
 		}
 		return value
 	})
-	compact, err := withoutURLs([]byte(decoded), approved, dataURL)
+}
+
+func checkCSS(a archive.Archive, text string, approved map[string]bool) error {
+	compact, err := withoutURLs([]byte(decodeCSS(text)), approved, dataURL)
 	if err != nil {
 		return err
 	}
@@ -285,14 +289,28 @@ func checkMarkup(a archive.Archive, data []byte, approved map[string]bool) error
 				}
 			}
 			for _, attr := range node.Attr {
+				value, err := withoutPixels([]byte(attr.Val), approved)
+				if err != nil {
+					return err
+				}
+				if err := a.Check(string(value)); err != nil {
+					return err
+				}
 				switch strings.ToLower(attr.Key) {
 				case "hidden":
 					hidden = true
+				case "type":
+					if node.Data == "input" && strings.EqualFold(strings.TrimSpace(attr.Val), "hidden") {
+						block, hidden = false, true
+					}
 				case "srcdoc":
 					return errors.New("srcdoc is not allowed")
 				case "style", "fill", "stroke", "filter", "clip-path", "mask", "cursor", "marker-start", "marker-mid", "marker-end":
 					if err := checkCSS(a, attr.Val, approved); err != nil {
 						return err
+					}
+					if attr.Key == "style" && hiddenStyle.MatchString(cssComment.ReplaceAllString(decodeCSS(attr.Val), "")) {
+						hidden = true
 					}
 				case "src", "href", "xlink:href", "srcset", "poster", "background", "data", "action", "formaction",
 					"imagesrcset", "cite", "ping", "longdesc", "manifest", "usemap", "codebase", "archive", "classid":
@@ -322,8 +340,9 @@ func checkMarkup(a archive.Archive, data []byte, approved map[string]bool) error
 	if err := visit(doc, false); err != nil {
 		return err
 	}
-	// Also inspect the original markup, including comments and attributes
-	// the tree builder discards. Don't expand HTML entities in JS or CSS.
+	// Include comments, script literals and attribute values discarded by
+	// the tree builder. Element and attribute names aren't private text.
+	// Don't expand HTML entities in JS or CSS.
 	z := htmltoken.NewTokenizer(bytes.NewReader(data))
 	var markup, raw strings.Builder
 	var rawText string
@@ -342,23 +361,29 @@ func checkMarkup(a archive.Archive, data []byte, approved map[string]bool) error
 			}
 			continue
 		}
-		// A structural list tag isn't the name Li. Preserve attributes,
-		// comments, script literals and all actual text for both scans.
-		if kind == htmltoken.StartTagToken || kind == htmltoken.EndTagToken {
-			token = listTag.ReplaceAll(token, []byte(`<${1}listitem${2}`))
-		}
-		raw.Write(token)
-		markup.Write(token)
+		raw.WriteByte('"')
+		markup.WriteByte('"')
 		switch kind {
-		case htmltoken.StartTagToken:
+		case htmltoken.StartTagToken, htmltoken.SelfClosingTagToken:
+			for _, attr := range tagAttribute.FindAllSubmatch(token, -1) {
+				raw.Write(attr[2])
+				raw.WriteByte('"')
+				markup.Write(attr[2])
+				markup.WriteByte('"')
+			}
+			if kind == htmltoken.SelfClosingTagToken {
+				z.NextIsNotRawText()
+				continue
+			}
 			tag := z.Token()
 			if tag.Data == "script" || tag.Data == "style" {
 				rawText = tag.Data
 			}
-		case htmltoken.SelfClosingTagToken:
-			z.NextIsNotRawText()
 		case htmltoken.EndTagToken:
 			rawText = ""
+		case htmltoken.TextToken, htmltoken.CommentToken:
+			raw.Write(token)
+			markup.Write(token)
 		}
 	}
 	compact, err := withoutPixels([]byte(raw.String()), approved)
@@ -404,15 +429,11 @@ func checkText(a archive.Archive, name string, data []byte) error {
 			return err
 		}
 		if name == "book.html" || name == "dossier.html" {
-			compact, err := withoutPixels(data, approved)
-			if err != nil {
-				return err
-			}
 			pages := 4
 			if name == "book.html" {
 				pages = pageCount(a)
 			}
-			return auditHTML(compact, pages)
+			return auditHTML(data, pages, approved)
 		}
 		return nil
 	}
@@ -645,6 +666,9 @@ func (o Options) gates(a archive.Archive, input, out, cmd string, files []string
 					return err
 				}
 				return a.ValidateGEDCOM(data)
+			}
+			if cmd != "build" {
+				return nil
 			}
 			var err error
 			ged, err = a.GEDCOM()

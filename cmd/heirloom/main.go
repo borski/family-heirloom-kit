@@ -48,7 +48,7 @@ func run(args []string, out io.Writer) error {
 	cmd, args := args[0], args[1:]
 	switch cmd {
 	case "version", "--version":
-		_, err := fmt.Fprintln(out, "heirloom v0.2.8")
+		_, err := fmt.Fprintln(out, "heirloom v0.2.9")
 		return err
 	case "dossier":
 		if len(args) == 2 && args[0] == "init" {
@@ -160,7 +160,7 @@ func run(args []string, out io.Writer) error {
 		}
 		switch cmd {
 		case "verify":
-			fmt.Fprintln(out, "Passed: redact, exif, prose, gedcom, wave")
+			fmt.Fprintln(out, "Passed: redact, exif, prose, wave, gedcom (if present)")
 		case "book":
 			fmt.Fprintln(out, "Built dist/book.html and dist/book.pdf")
 		case "atlas":
@@ -204,7 +204,7 @@ func importDraft(load func() ([]byte, error)) error {
 		if err != nil || !bytes.Equal(old, demo) {
 			return errors.New("move the existing archive.json to a safe place before importing")
 		}
-		digest := sha256.Sum256(old)
+		digest := sha256.Sum256(demo)
 		previous = &digest
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err

@@ -102,13 +102,13 @@ async function writeBook(config, stage, { archive, source, archiveDigest }) {
     })).join('')
   })
   checkHTML(html, source, undefined, archive.plates)
-  if (auditHTML(html) !== pages.length) throw new Error('Unexpected book page count')
+  if (auditHTML(html, archive.plates) !== pages.length) throw new Error('Unexpected book page count')
   const path = join(stage, 'book.html')
   await Bun.write(path, html)
   const hash = path => createHash('sha256').update(readFileSync(path)).digest('hex')
   const digests = { 'archive.json': archiveDigest, 'book.html': hash(path) }
   if (config.pdf) {
-    auditLayout(path)
+    auditLayout(path, archive.plates)
     const pdf = join(stage, 'book.pdf')
     chrome(['--no-pdf-header-footer', `--print-to-pdf=${pdf}`, pathToFileURL(resolve(path)).href])
     auditPDF(readFileSync(pdf).toString('latin1'), pages.length, en(archive.title))

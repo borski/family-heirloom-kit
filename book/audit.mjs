@@ -2,10 +2,52 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { decodeEntities } from '../gates/redact.mjs'
+import { cssAttribute, decodeCSS, decodeEntities } from '../gates/redact.mjs'
+import { load, options } from '../lib/archive.mjs'
 
-export function auditHTML(html) {
+function auditPrintImages(html, plates) {
+  const approved = new Set(plates.map(p => p.src).filter(src => src?.startsWith('data:image/')))
+  const invalid = new Error('External or unapproved print image')
+  function checkCSS(text) {
+    const css = decodeCSS(text).replace(/\/\*[\s\S]*?\*\//g, '')
+    if (/@import\b|image(?:-set)?\s*\(/i.test(css)) throw invalid
+    for (const [, value] of css.matchAll(/url\s*\(\s*([^)]*)\)/gi)) {
+      const url = value.trim().replace(/^['"]|['"]$/g, '')
+      if (!url.startsWith('#') && !approved.has(url)) throw invalid
+    }
+  }
+  let style = ''
+  let foreign = false
+  new HTMLRewriter().on('*', {
+    element(tag) {
+      if (['base', 'picture', 'source', 'image', 'object', 'embed'].includes(tag.tagName)) throw invalid
+      if (tag.tagName === 'style') foreign = tag.namespaceURI !== 'http://www.w3.org/1999/xhtml'
+      let hasSource = false
+      for (const [key, value] of tag.attributes) {
+        if (['srcset', 'imagesrcset', 'poster', 'background'].includes(key)) throw invalid
+        if (key === 'src') {
+          if (tag.tagName !== 'img' || hasSource || !approved.has(decodeEntities(value))) throw invalid
+          hasSource = true
+        }
+        if ((key === 'href' || key === 'xlink:href') && tag.tagName !== 'a' && !decodeEntities(value).startsWith('#')) throw invalid
+        if (cssAttribute(key)) checkCSS(decodeEntities(value))
+      }
+      if (tag.tagName === 'img' && !hasSource) throw invalid
+    }
+  }).on('style', {
+    text(chunk) {
+      style += chunk.text
+      if (chunk.lastInTextNode) {
+        checkCSS(foreign ? decodeEntities(style) : style)
+        style = ''
+      }
+    }
+  }).transform(html)
+}
+
+export function auditHTML(html, plates = []) {
   if (/data-checked\s*=/i.test(html)) throw new Error('Book must not contain a preset layout result')
+  auditPrintImages(html, plates)
   const sheets = [...html.matchAll(/<article class="sheet">([\s\S]*?)<\/article>/g)]
   if (!sheets.length || !/@page\s*\{\s*size\s*:\s*letter\b/i.test(html) ||
     !/\.sheet\s*\{\s*break-after\s*:\s*page\b/.test(html) || !html.includes('height: 11in') ||
@@ -15,8 +57,8 @@ export function auditHTML(html) {
   const length = fragment => [...decodeEntities(fragment.replace(/<[^>]*>/g, ''))].length
   for (const [i, [, sheet]] of sheets.entries()) {
     const headings = [...sheet.matchAll(/<h[12]\b[^>]*>(.*?)<\/h[12]\s*>/gis)]
-    if (length(sheet) > 1950 || headings.some(([, text]) => length(text) > 120) || /<img(?! src="data:image\/)/.test(sheet)) {
-      throw new Error(`Page ${i + 1} exceeds the print budget or uses an external plate`)
+    if (length(sheet) > 1950 || headings.some(([, text]) => length(text) > 120)) {
+      throw new Error(`Page ${i + 1} exceeds the print budget`)
     }
   }
   return sheets.length
@@ -49,15 +91,16 @@ export function chrome(args) {
   }
 }
 
-export function auditLayout(path) {
+export function auditLayout(path, plates) {
   const url = pathToFileURL(resolve(path)).href
-  const expected = auditHTML(readFileSync(path, 'utf8'))
+  const expected = auditHTML(readFileSync(path, 'utf8'), plates)
   const dom = chrome(['--window-size=1200,1200', '--virtual-time-budget=1500', '--dump-dom', `${url}#audit`])
   if (!measured(dom, expected)) throw new Error('Chromium detected overflow, an unreadable image or a missing page')
 }
 
 if (import.meta.main) {
   const path = Bun.argv[2] || 'dist/book.html'
-  auditLayout(path)
+  const input = existsSync('archive.json') ? 'archive.json' : options([]).input
+  auditLayout(path, load({ input }).archive.plates)
   console.log('Book fits US Letter')
 }

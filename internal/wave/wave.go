@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/borski/family-heirloom-kit/internal/safeio"
 	htmltoken "golang.org/x/net/html"
@@ -106,6 +107,9 @@ func links(name string, data []byte, paths map[string]bool) error {
 			z.NextIsNotRawText()
 		}
 		tag := z.Token()
+		if tag.Data == "base" {
+			return fmt.Errorf("HTML base element changes evidence links in %s", name)
+		}
 		for _, attr := range tag.Attr {
 			value := strings.TrimSpace(attr.Val)
 			switch attr.Key {
@@ -115,7 +119,7 @@ func links(name string, data []byte, paths map[string]bool) error {
 				if tag.Data == "object" {
 					urls = append(urls, value)
 				}
-			case "src", "href", "poster":
+			case "src", "href", "xlink:href", "poster":
 				urls = append(urls, value)
 			}
 		}
@@ -139,6 +143,16 @@ func links(name string, data []byte, paths map[string]bool) error {
 	return nil
 }
 
+func checkEvidenceName(name string) error {
+	if !utf8.ValidString(name) {
+		return errors.New("expected a UTF-8 evidence filename")
+	}
+	if strings.EqualFold(name, "manifest.json") && name != "manifest.json" {
+		return errors.New("evidence filename conflicts with manifest.json")
+	}
+	return nil
+}
+
 // An unused case directory needs no manifest. Once it contains evidence,
 // only an explicit write may establish or replace the baseline.
 func Verify(dir string, write bool) error {
@@ -149,14 +163,16 @@ func Verify(dir string, write bool) error {
 		if err != nil {
 			return err
 		}
+		if name != dir {
+			if err := checkEvidenceName(entry.Name()); err != nil {
+				return err
+			}
+		}
 		if entry.IsDir() {
 			return nil
 		}
 		if !entry.Type().IsRegular() || name == dir {
 			return errors.New("case must contain only regular files and directories")
-		}
-		if strings.EqualFold(entry.Name(), "manifest.json") && entry.Name() != "manifest.json" {
-			return errors.New("evidence filename conflicts with manifest.json")
 		}
 		rel, err := filepath.Rel(dir, name)
 		if err != nil {

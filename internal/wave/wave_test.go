@@ -35,6 +35,33 @@ func TestEvidenceHTMLAndByteOrder(t *testing.T) {
 	}
 }
 
+func TestEvidenceBaseAndXLink(t *testing.T) {
+	paths := map[string]bool{"scan.pdf": true}
+	for _, name := range []string{"log.html", "log.htm", "log.md"} {
+		for _, markup := range []string{`<base>`, `<BASE HREF="../">`, `<base href="https://example.invalid/">`,
+			`<svg><image xlink:href="missing.pdf"/></svg>`, `<use XLINK:HREF=../scan.pdf>`} {
+			if err := links(name, []byte(markup), paths); err == nil {
+				t.Fatal("accepted invalid evidence reference", name, markup)
+			}
+		}
+		if err := links(name, []byte(`<!--<base>--><svg><image xlink:href="scan&#46;pdf#top"/></svg>`), paths); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestEvidenceRejectsInvalidUTF8Names(t *testing.T) {
+	// Some filesystems reject these names before WalkDir can see them.
+	for _, name := range []string{"scan\xff.pdf", "frame\xc3", "\x80"} {
+		if err := checkEvidenceName(name); err == nil || err.Error() != "expected a UTF-8 evidence filename" {
+			t.Fatal("accepted a lossy filename", err)
+		}
+	}
+	if err := checkEvidenceName("scan\ufffd.pdf"); err != nil {
+		t.Fatal("rejected literal replacement character", err)
+	}
+}
+
 func TestManifestCaseCollision(t *testing.T) {
 	for _, name := range []string{"Manifest.json", "MANIFEST.JSON", "wave/MaNiFeSt.JsOn"} {
 		root := t.TempDir()

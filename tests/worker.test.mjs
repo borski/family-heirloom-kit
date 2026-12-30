@@ -64,10 +64,11 @@ test('dotfiles and build metadata never reach assets, even with full-tree exposu
   expect(assets).toBeEmpty()
 })
 
-test('HSTS covers assets, authentication failures and upload responses', async () => {
+test('HSTS and same-origin resource policy cover assets, authentication failures and uploads', async () => {
   const { send, auth, upload } = fixture()
   for (const response of [await send('/'), await send('/', { headers: auth }), await upload('note'), await upload('')]) {
     expect(response.headers.get('Strict-Transport-Security')).toBe('max-age=63072000\x3b includeSubDomains')
+    expect(response.headers.get('Cross-Origin-Resource-Policy')).toBe('same-origin')
   }
 })
 
@@ -127,6 +128,31 @@ test('intake checks the selected photo before attempting a request', async () =>
     await form.onsubmit({ preventDefault() {} })
   }
   expect(sent).toEqual([{ type: 'image/png', size: 5242880 }])
+})
+
+test('intake and Worker use the same 64 KiB UTF-8 story limit', async () => {
+  const { upload, writes } = fixture()
+  const source = await Bun.file(new URL('../site/intake.js', import.meta.url)).text()
+  const sent = []
+  const mount = new Function('fetch', `${source}\nreturn mountIntake`)(async (_, request) => {
+    sent.push(request.body)
+    return { status: 202 }
+  })
+  const controls = { input: { files: [] }, textarea: { value: '' }, output: {}, button: {} }
+  const form = { querySelector: key => controls[key], querySelectorAll: () => Object.values(controls), reset() {} }
+  mount({ insertAdjacentHTML(_, html) { expect(html).not.toContain('maxlength') }, querySelector: () => form }, en => en)
+  for (const story of ['a'.repeat(65536), 'é'.repeat(32768), '𠮷'.repeat(16384)]) {
+    controls.textarea.value = story
+    await form.onsubmit({ preventDefault() {} })
+    expect(sent.pop()).toBe(story)
+    expect((await upload(new TextEncoder().encode(story))).status).toBe(202)
+    controls.textarea.value += ' '
+    await form.onsubmit({ preventDefault() {} })
+    expect(sent).toBeEmpty()
+    expect(controls.output.textContent).toContain('64 KiB')
+    expect((await upload(new TextEncoder().encode(story + ' '))).status).toBe(413)
+  }
+  expect(writes).toHaveLength(3)
 })
 
 test('intake locks the draft, file and consent until success or failure settles', async () => {

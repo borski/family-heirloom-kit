@@ -182,6 +182,23 @@ func TestVisibleHTMLPrivacy(t *testing.T) {
 	}
 }
 
+func TestHTMLChecksValuesNotAttributeNames(t *testing.T) {
+	a, err := archive.Read([]byte(`{"title":"Test","people":[{"id":"a","name":"Lang","living":true}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkText(a, "atlas.html", []byte(`<html lang="en"><p data-lang="es">Story</p></html>`)); err != nil {
+		t.Fatal("attribute name treated as private text", err)
+	}
+	for _, text := range []string{`<html lang="Lang">`, `<p title="> L&#97;ng">`, `<p data-x=LANG>`,
+		`<p title="ok" title="Lang">`, `<p>L<em>ang</em></p>`, `<script>"Lang"</script>`, `<!-- Lang -->`,
+		`<style>p::before{content:"Lang"}</style>`, `<input type="hidden" value="Lang">`} {
+		if err := checkText(a, "atlas.html", []byte(text)); err == nil || !strings.Contains(err.Error(), "private text") {
+			t.Fatal("missed private text or attribute value", text, err)
+		}
+	}
+}
+
 func TestVisibleBlockBoundariesAndInlineNames(t *testing.T) {
 	a, err := archive.Read([]byte(`{"title":"Test","people":[{"id":"a","name":"Zoe","living":true}]}`))
 	if err != nil {
@@ -228,10 +245,20 @@ func TestHiddenTextAndNumericReferences(t *testing.T) {
 		`<span hidden>Mar<em>tin</em></span>`, `Mar<div hidden="until-found"><b hidden>draft</b></div>tin`,
 		`<p>Mar<br hidden>tin</p>`, `<p>Mar<span hidden><b>draft</b></span><label>tin</label></p>`,
 		`<p>Mar<script>0</script>tin</p>`, `<p>Mar<style>b{}</style>tin</p>`, `<p>Mar<template>draft</template>tin</p>`,
+		`<p>Mar<input type="hidden">tin</p>`, `<p>Mar<INPUT TYPE=hidd&#101;n>tin</p>`,
+		`<span hidden>Mar<input type="hidden">tin</span>`,
+		`<p>Mar<span style="display:none">draft</span>tin</p>`, `<p>Mar<span style="VISIBILITY : hidden">draft</span>tin</p>`,
+		`Mar<div style="display:/**/none"><b>draft</b></div>tin`, `<p>Mar<span style="d\69 splay\3a n\6f ne">x</span>tin</p>`,
+		`<p>Mar<span style="visibility&#58;\68 idden!important">draft</span>tin</p>`, `<span style="display:none">Mar<b>tin</b></span>`,
 		`<p>D&#146;Angelo</p>`, `<p>D&#146Angelo</p>`, `<p>D&#x92;<span>Angelo</span></p>`,
 	} {
 		if err := checkText(a, "atlas.html", []byte(text)); err == nil || !strings.Contains(err.Error(), "private text") {
 			t.Fatal("missed private HTML", text, err)
+		}
+	}
+	for _, text := range []string{`<p>Mar<input type="text">tin</p>`, `<p>Mar<span style="display:inline">x</span>tin</p>`} {
+		if err := checkText(a, "atlas.html", []byte(text)); err != nil {
+			t.Fatal("removed visible content", text, err)
 		}
 	}
 }
@@ -332,15 +359,45 @@ func TestInlineImagesMustComeFromApprovedPlates(t *testing.T) {
 	}
 }
 
+func TestPrintRequiresOnlyApprovedPlateSources(t *testing.T) {
+	const src = "data:image/png\x3bbase64,AA+A"
+	const geometry = `@page { size: letter } @page { margin: 0 } .sheet { break-after: page } height: 11in width: 8.5in`
+	const sheet = `<article class="sheet"></article>`
+	const img = `<IMG alt='Photo' SRC='data:image/png;base64,AA&#43;A'>`
+	a := archive.Archive{Plates: []archive.Plate{{Src: src}}}
+	for _, name := range []string{"book.html", "dossier.html"} {
+		pages := pageCount(a)
+		if name == "dossier.html" {
+			pages = 4
+		}
+		base := geometry + strings.Repeat(sheet, pages)
+		if err := checkText(a, name, []byte(base+img+`<!--<img src="draft.jpg">-->`)); err != nil {
+			t.Fatal("rejected approved print image", name, err)
+		}
+		for _, extra := range []string{
+			`<IMG SRC="https://example.invalid/a.png">`, `<img alt=">" src=local.jpg>`, `<img>`,
+			`<img src="data:image/png;base64,BBBB">`, `<img src="` + src + `" SRCSET="other.jpg 2x">`,
+			`<Picture>` + img + `</Picture>`, `<SOURCE>`, `<video POSTER="poster.jpg"></video>`,
+			`<table background="draft.png"></table>`, `<link imagesrcset="a.png 2x">`, `<svg><image href="relative.png"/></svg>`,
+			`<input type=image src="draft.png">`, `<style>body{background:url(../draft.png)}</style>`,
+			`<i style="background:\75 rl('https://example.invalid/a.png')"></i>`, `<style>b{background:image-set('draft.png' 1x)}</style>`,
+		} {
+			if err := checkText(a, name, []byte(base+extra)); err == nil || !strings.Contains(err.Error(), "image") {
+				t.Fatal("accepted alternate print image", name, extra, err)
+			}
+		}
+	}
+}
+
 func TestPrintGeometryWhitespace(t *testing.T) {
 	const rest = ` @page { margin: 0 } .sheet{break-after :page} height: 11in width: 8.5in <article class="sheet"></article>`
 	for _, css := range []string{"@page{size:letter}", "@PAGE \n{\tsize \n: LETTER }"} {
-		if err := auditHTML([]byte(css+rest), 1); err != nil {
+		if err := auditHTML([]byte(css+rest), 1, nil); err != nil {
 			t.Fatal("rejected letter geometry", css, err)
 		}
 	}
 	for _, css := range []string{"@page{size:A4}", "@page{size:letterpress}"} {
-		if auditHTML([]byte(css+rest), 1) == nil {
+		if auditHTML([]byte(css+rest), 1, nil) == nil {
 			t.Fatal("accepted non-letter geometry", css)
 		}
 	}
@@ -350,7 +407,7 @@ func TestPrintBudgetsUseDecodedHeadingText(t *testing.T) {
 	const prefix = `@page { size: letter } @page { margin: 0 } .sheet { break-after: page } height: 11in width: 8.5in
 		<article class="sheet"><h2 class="title">`
 	audit := func(title, body string) error {
-		return auditHTML([]byte(prefix+title+"</h2>"+body+"</article>"), 1)
+		return auditHTML([]byte(prefix+title+"</h2>"+body+"</article>"), 1, nil)
 	}
 	for _, char := range []string{"&amp\x3b", "&#x20BB7\x3b", "𠮷"} {
 		title := strings.Repeat(char, 60) + "<em>" + strings.Repeat(char, 60) + "</em>"
@@ -376,7 +433,7 @@ func TestMeasuredBodyOnly(t *testing.T) {
 			t.Fatal("accepted spoofed measurement", dom)
 		}
 	}
-	if err := auditHTML([]byte(`<BODY DATA-CHECKED = "2">`), 2); err == nil || !strings.Contains(err.Error(), "preset") {
+	if err := auditHTML([]byte(`<BODY DATA-CHECKED = "2">`), 2, nil); err == nil || !strings.Contains(err.Error(), "preset") {
 		t.Fatal("preset measurement reached the layout audit", err)
 	}
 }

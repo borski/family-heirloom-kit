@@ -118,12 +118,16 @@ func HasText(text string) bool { return strings.TrimSpace(normalize(text)) != ""
 
 // Expand the pattern, not the published text. Simple case folding alone
 // doesn't match sharp S to two letters or cover dotted and dotless I.
+var dottedI = regexp.MustCompile("[iIİı]\u0307")
 var equivalents = func() *strings.Replacer {
 	var pairs []string
-	for _, group := range []string{"'’‘ʼ′`´ʻʽ‛׳ꞌ", `"“”„‟″״«»`, "-‐‑‒\u2013\u2014―−", "iIıİ"} {
+	for _, group := range []string{"'’‘ʼ′`´ʻʽ‛׳ꞌ", `"“”„‟″״«»`, "-‐‑‒\u2013\u2014―−"} {
 		for _, r := range group {
 			pairs = append(pairs, string(r), "["+group+"]")
 		}
+	}
+	for _, r := range "iIİı" {
+		pairs = append(pairs, string(r), "[iIİı]\u0307?")
 	}
 	for _, s := range []string{"ss", "SS", "Ss", "sS", "ß", "ẞ"} {
 		pairs = append(pairs, s, "(?:ss|ß)")
@@ -185,6 +189,9 @@ func filters(source object, eligible map[string]bool) ([]filter, error) {
 		if len(term) > 16*1024 {
 			return nil, invalid
 		}
+		// Lowercasing İ can produce two code points. Count it as one
+		// letter and let the pattern consume the optional combining dot.
+		term = dottedI.ReplaceAllString(term, "i")
 		n := utf8.RuneCountInString(term)
 		short := n <= 3 && !unspaced.MatchString(term)
 		var clitics string

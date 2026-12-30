@@ -5,7 +5,7 @@ function mountIntake(footer, tr, previous) {
   if (previous) footer.append(previous)
   else footer.insertAdjacentHTML('beforeend', `<details><summary></summary>
     <form id="intake"><p><label><span data-photo></span> (PNG, JPEG, 5 MiB) <input type="file" accept="image/jpeg,image/png"></label></p>
-    <p><label><span data-story></span> <textarea maxlength="16000"></textarea></label></p>
+    <p><label><span data-story></span> (64 KiB) <textarea></textarea></label></p>
     <p><label><input type="checkbox" required> <span data-consent></span></label></p>
     <button></button> <output aria-live="polite"></output></form></details>`)
   footer.querySelector('summary').textContent = tr('Contribute', 'Colaborar')
@@ -20,10 +20,15 @@ function mountIntake(footer, tr, previous) {
     event.preventDefault()
     if (form.querySelector('button').disabled) return
     const photo = form.querySelector('input').files[0]
-    const story = form.querySelector('textarea').value.trim()
+    const text = form.querySelector('textarea').value
+    const story = text.trim() ? text : ''
     const status = form.querySelector('output')
     if (!!photo === !!story) {
       status.textContent = tr('Choose one photo or one story.', 'Elige una foto o una historia.')
+      return
+    }
+    if (new TextEncoder().encode(story).length > 65536) {
+      status.textContent = tr('Keep the story to 64 KiB or less.', 'La historia no debe superar los 64 KiB.')
       return
     }
     if (photo && (!['image/jpeg', 'image/png'].includes(photo.type) || !photo.size || photo.size > 5 * 1024 * 1024)) {

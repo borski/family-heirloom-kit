@@ -63,9 +63,9 @@ templates, the agent guides and the example family. PDF printing and optional
 interactive sign-in need a local copy of Chrome or Chromium.
 
 Project commands require Unix advisory locking. Both builders support macOS
-and Linux. The Go CLI also supports DragonFly BSD, FreeBSD, illumos, NetBSD
-and OpenBSD. Commands that need the project lock stop on unsupported systems,
-including Windows.
+and Linux. The Go CLI builds for `amd64` and `arm64` on macOS, Linux,
+FreeBSD and OpenBSD. On illumos and NetBSD, use `amd64`. Commands that
+need the project lock stop on unsupported systems, including Windows.
 
 ## Try it outside the checkout
 
@@ -279,7 +279,9 @@ any previous PDF. The export requires at least one deceased person. You can
 include unlinked people and separate branches. Only public deceased records
 carry names and dates. Everyone else appears as `Living` with `SEX U`.
 The validator compares the entire file with a fresh export and checks
-reciprocal links. Keep the original GEDCOM.
+reciprocal links. Keep the original GEDCOM. If the 5.5.1 subset can't
+represent a family, you can still run `heirloom book` and `heirloom atlas`
+without exporting it.
 
 ## Print and travel
 
@@ -370,8 +372,9 @@ symlinks and manifest drift. It doesn't check remote links or page anchors.
 An empty `case/` needs no manifest. Once you add evidence, review it before
 writing `case/manifest.json`. Don't use `--write` to dismiss unexplained drift.
 
-`heirloom verify [DIR]` runs redaction, image, prose, GEDCOM and evidence
-checks in parallel. It also checks existing edition files. Use
+`heirloom verify [DIR]` runs redaction, image, prose and evidence checks
+in parallel. It checks the GEDCOM export if `dist/family.ged` exists
+and verifies the other existing edition files. Use
 `--voice=personal` to check the personal narration. `build` always checks
 the web chronicle and strips image metadata in memory. To fix approved copies
 in place use `heirloom verify --strip`. Never point it at originals.

@@ -2,6 +2,7 @@ const encoder = new TextEncoder()
 const limit = 5 * 1024 * 1024
 const security = {
   'Cache-Control': 'private, no-store',
+  'Cross-Origin-Resource-Policy': 'same-origin',
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
   'Strict-Transport-Security': 'max-age=63072000\x3b includeSubDomains'

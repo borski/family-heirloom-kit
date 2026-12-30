@@ -3,7 +3,7 @@ import { Database } from 'bun:sqlite'
 import { createHash } from 'node:crypto'
 import fs, { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { css, load, options, read, root, script, themes } from '../lib/archive.mjs'
+import { css, load, options, read, render, root, script, themes } from '../lib/archive.mjs'
 import { stageBuild } from '../lib/output.mjs'
 import { build } from '../site/build.mjs'
 import { auditHTML, measured } from '../book/audit.mjs'
@@ -26,13 +26,16 @@ const mode = path => statSync(file(path)).mode & 0o777
 test('the package, CLI and showcase advertise one version and document unlinked GEDCOM exports', () => {
   const read = name => readFileSync(join(root, name), 'utf8')
   const { version } = JSON.parse(read('package.json'))
-  expect(version).toBe('0.2.8')
+  expect(version).toBe('0.2.9')
   expect(read('cmd/heirloom/main.go')).toContain(`heirloom v${version}`)
   for (const page of ['index', 'attribution']) expect(read(`docs-site/${page}.html`)).toContain(`Family Heirloom Kit · ${version}`)
   expect(read('README.md')).toContain('unlinked people and separate branches')
   expect(read('README.md')).not.toContain('requires one connected family')
   expect(read('README.md')).toContain('heirloom eject worker')
   expect(read('README.md')).toContain('Unix advisory locking')
+  expect(read('README.md')).not.toContain('DragonFly')
+  expect(read('README.md')).toContain('`amd64` and `arm64` on macOS, Linux,\nFreeBSD and OpenBSD')
+  expect(read('README.md')).toContain('On illumos and NetBSD, use `amd64`')
   expect(read('README.md')).toContain('`bun run verify` runs `bun test`')
   expect(read('README.md')).toContain('Run `heirloom verify` in your private project')
   expect(read('README.md')).toContain('umask 077\nmkdir -p private\nbun importers/from-gedcom.mjs')
@@ -215,6 +218,30 @@ test('extra positional arguments never mutate a claim, release or completion', (
   }
 })
 
+test('empty evidence needs no manifest but cannot be baselined or retain a stale one', () => {
+  mkdirSync(file('empty'))
+  expect(verifyWave(dir)).toEqual([])
+  expect(() => verifyWave(dir, true)).toThrow(/Empty evidence/)
+  expect(existsSync(file('manifest.json'))).toBe(false)
+  writeFileSync(file('manifest.json'), '[]\n')
+  for (const write of [false, true]) expect(() => verifyWave(dir, write)).toThrow(/Empty evidence/)
+  expect(text('manifest.json')).toBe('[]\n')
+})
+
+test('evidence rejects HTML base elements and checks namespaced SVG references', () => {
+  writeFileSync(file('scan.pdf'), 'record')
+  for (const path of ['log.html', 'log.htm', 'log.md']) {
+    writeFileSync(file(path), '<!--<base>--><svg><image xlink:href="scan&#46\x3bpdf#top"/></svg>')
+    expect(verifyWave(dir, true)).toHaveLength(2)
+    for (const markup of ['<base>', '<BASE HREF="../">', '<base href="https://example.invalid/">',
+      '<svg><image xlink:href="missing.pdf"/></svg>', '<use XLINK:HREF=../scan.pdf>']) {
+      writeFileSync(file(path), markup)
+      for (const write of [false, true]) expect(() => verifyWave(dir, write)).toThrow(/link/)
+    }
+    rmSync(file(path))
+  }
+})
+
 test('manifest binds all waves, detects tampering, broken links, duplicates and traversal', () => {
   for (const name of ['one', 'two']) mkdirSync(file(name))
   writeFileSync(file('one/log.md'), '[scan](../two/frame%201.txt#mark)')
@@ -384,7 +411,31 @@ test('vault never reads a body heading as a name and rejects duplicate keys and 
   }
 })
 
+test('template comments disappear without changing script, style or quoted attribute bytes', async () => {
+  const path = 'templates/site/index.html'
+  mkdirSync(file('templates/site'), { recursive: true })
+  const stock = read('site/index.html')
+  const input = file('archive.json')
+  writeFileSync(input, JSON.stringify({ title: 'House', people: [{ id: 'a', name: 'Public', living: false }] }))
+  const config = options(['--input', input, '--out', file('dist')])
+  await build(config)
+  const original = text('dist/index.html')
+  const cwd = process.cwd()
+  try {
+    process.chdir(dir)
+    writeFileSync(path, stock.replace('<body>', '<!-- first --><!-- second --><body>'))
+    await build(config)
+    expect(text('dist/index.html')).toBe(original)
+    const literals = `<script>"<!-- script -->"</script><style>/* <!-- style --> */</style><p title="<!-- note -->">`
+    writeFileSync(path, `<!-- first\nnote -->${literals}{{.Title}}<!-- last --></p>`)
+    expect(render('site/index.html', { Title: 'House' })).toBe(`${literals}House</p>`)
+  } finally {
+    process.chdir(cwd)
+  }
+})
+
 test('all three themes build offline outputs and a US Letter book with both voices', async () => {
+  const { plates } = load(options([])).archive
   for (const theme of themes) {
     const voice = theme === 'nordic-clay' ? 'personal' : 'chronicle'
     await build(options(['--out', dir, '--theme', theme, '--voice', voice]))
@@ -399,13 +450,13 @@ test('all three themes build offline outputs and a US Letter book with both voic
       expect(html).not.toMatch(/Demo (Finch|Lark)|src="https?:/)
     }
     expect(text('book.html')).toContain(voice === 'personal' ? 'I found the' : 'Eva kept')
-    expect(auditHTML(text('book.html'))).toBe(14)
+    expect(auditHTML(text('book.html'), plates)).toBe(14)
     expect(text('book.html')).toContain('A trunk at the landing')
     expect(text('book.html')).toContain('<a href="#p12">Hugo Álvarez</a>')
     expect(text('book.html')).toContain('class="entry" id="p12"')
     expect(text('book.html')).toContain('text-anchor="middle">3</text>')
-    expect(() => auditHTML(text('book.html').replace('size: letter', 'size: a4'))).toThrow()
-    expect(() => auditHTML(text('book.html').replace('Eva Álvarez', 'A'.repeat(2100)))).toThrow()
+    expect(() => auditHTML(text('book.html').replace('size: letter', 'size: a4'), plates)).toThrow(/geometry/)
+    expect(() => auditHTML(text('book.html').replace('Eva Álvarez', 'A'.repeat(2100)), plates)).toThrow(/budget/)
     expect(text('atlas.html')).toContain('World_Street_Map/MapServer/tile/')
     expect(text('atlas.html')).toContain('<polyline')
     expect(text('index.html')).toContain('data:image/png')
@@ -475,7 +526,7 @@ test('reviewed digests bind exact stock script bytes and complete layout styles'
 
 test('reviewed scripts and styles support common private names but a one-byte edit restores the full scan', async () => {
   const source = { title: 'House', people: [{ id: 'a', name: 'First', living: false },
-    ...['Mary', 'Mark', 'Max', 'Li'].map((name, i) => ({ id: `h${i}`, name, living: true }))],
+    ...['Mary', 'Mark', 'Max', 'Li', 'Lang'].map((name, i) => ({ id: `h${i}`, name, living: true }))],
     places: [{ name: 'Pier', lat: 1, lon: 2, approved: true }] }
   writeFileSync(file('archive.json'), JSON.stringify(source))
   await build(options(['--input', file('archive.json'), '--out', file('site')]))
@@ -640,6 +691,23 @@ test('all builds acquire the project lock before reading archive or plate data',
   await build(config)
   expect(text('dist/book.html')).toContain('House')
   expect(text('dist/atlas.html')).toContain('House')
+})
+
+test('the print audit binds every image to an approved plate across the entire document', () => {
+  const src = 'data:image/png\x3bbase64,AA+A'
+  const plates = [{ src }]
+  const base = '@page { size: letter } @page { margin: 0 } .sheet { break-after: page } height: 11in width: 8.5in <article class="sheet"></article>'
+  const img = `<IMG alt='Photo' SRC='data:image/png\x3bbase64,AA&#43\x3bA'>`
+  expect(auditHTML(base + img + '<!--<img src="draft.jpg">-->', plates)).toBe(1)
+  expect(() => auditHTML(base + img)).toThrow(/print image/)
+  for (const extra of ['<IMG SRC="https://example.invalid/a.png">', '<img alt=">" src=local.jpg>', '<img>',
+    '<img src="data:image/png\x3bbase64,BBBB">', `<img src="${src}" SRCSET="other.jpg 2x">`,
+    `<Picture>${img}</Picture>`, '<SOURCE>', '<video POSTER="poster.jpg"></video>', '<table background="draft.png"></table>',
+    '<link imagesrcset="a.png 2x">', '<svg><image href="relative.png"/></svg>', '<input type=image src="draft.png">',
+    '<style>body{background:url(../draft.png)}</style>', String.raw`<i style="background:\75 rl('https://example.invalid/a.png')"></i>`,
+    `<style>b{background:image-set('draft.png' 1x)}</style>`]) {
+    expect(() => auditHTML(base + extra, plates)).toThrow(/print image/)
+  }
 })
 
 test('the print audit accepts flexible whitespace around the letter size and page break', () => {

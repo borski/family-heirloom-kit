@@ -36,22 +36,22 @@ async function writeSite(config, stage) {
   const { archive, source } = loaded
   const gedcom = exportGedcom(source)
   checkProse(archive, 'chronicle')
-  const viewer = people => {
+  const viewer = (people, full) => {
     const data = viewerJSON(archive, people)
     const html = render('site/index.html', {
       Theme: config.theme, Title: escape(en(archive.title)), CSS: css('site/viewer.css'), Archive: data
     })
-    checkHTML(html, source, data, archive.plates)
+    checkHTML(html, source, data, archive.plates, full)
     return html
   }
-  const full = viewer(fullPeople(source, archive.people))
+  const full = viewer(fullPeople(source, archive.people), true)
   const publicIds = new Set(archive.people.filter(p => !p.living).map(p => p.id))
   archive.people = archive.people.filter(p => publicIds.has(p.id))
     .map(p => {
       const parents = p.parents.filter(id => publicIds.has(id))
       return { ...p, parents, parentEvidence: parents.length ? p.parentEvidence : undefined }
     })
-  const html = viewer(archive.people)
+  const html = viewer(archive.people, false)
   const staged = { ...config, out: stage }
   await buildBook(staged, loaded)
   await buildAtlas(staged, loaded)

@@ -43,9 +43,10 @@ function* references(text) {
   const urls = []
   new HTMLRewriter().on('*', {
     element(tag) {
+      if (tag.tagName === 'base') throw new Error('HTML base element changes evidence links')
       for (const [key, value] of tag.attributes) {
         if (key === 'srcset') urls.push(...candidates(decodeEntities(value).trim()))
-        else if (['src', 'href', 'poster'].includes(key) || (tag.tagName === 'object' && key === 'data')) {
+        else if (['src', 'href', 'xlink:href', 'poster'].includes(key) || (tag.tagName === 'object' && key === 'data')) {
           urls.push(decodeEntities(value).trim())
         }
       }
@@ -74,7 +75,11 @@ function checkLinks(path, text, paths) {
 export function verifyWave(root, write = false) {
   if (!lstatSync(root).isDirectory()) throw new Error('Use a private evidence directory, not a link')
   const paths = new Set([...files(root)].sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b))))
-  if (!paths.size) throw new Error('Empty evidence directory')
+  const manifest = join(root, 'manifest.json')
+  if (!paths.size) {
+    if (write || lstatSync(manifest, { throwIfNoEntry: false })) throw new Error('Empty evidence directory')
+    return []
+  }
   const hashes = new Map()
   const rows = []
   for (const path of paths) {
@@ -85,7 +90,6 @@ export function verifyWave(root, write = false) {
     if (/\.(md|html?)$/i.test(path)) checkLinks(path, bytes.toString('utf8'), paths)
     rows.push({ path, sha256, bytes: bytes.length })
   }
-  const manifest = join(root, 'manifest.json')
   const content = JSON.stringify(rows, null, 2).replaceAll('\u2028', '\\u2028').replaceAll('\u2029', '\\u2029') + '\n'
   if (write) {
     chmodSync(root, 0o700)

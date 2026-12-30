@@ -25,15 +25,87 @@ import (
 var sheet = regexp.MustCompile(`(?s)<article class="sheet">(.*?)</article>`)
 var tags = regexp.MustCompile(`<[^>]*>`)
 var heading = regexp.MustCompile(`(?is)<h[12]\b[^>]*>(.*?)</h[12]\s*>`)
-var image = regexp.MustCompile(`<img\b[^>]*>`)
 var preset = regexp.MustCompile(`(?i)data-checked\s*=`)
 var measuredBody = regexp.MustCompile(`<body\b[^>]*\sdata-checked="([0-9]+)"`)
 var letterSize = regexp.MustCompile(`(?i)@page\s*\{\s*size\s*:\s*letter\b`)
 var pageBreak = regexp.MustCompile(`\.sheet\s*\{\s*break-after\s*:\s*page\b`)
 
-func auditHTML(data []byte, expected int) error {
+var cssURL = regexp.MustCompile(`(?i)url\s*\(\s*([^)]*)\)`)
+var cssSource = regexp.MustCompile(`(?i)@import\b|image(?:-set)?\s*\(`)
+
+func printCSS(text string, approved map[string]bool) bool {
+	css := cssComment.ReplaceAllString(decodeCSS(text), "")
+	if cssSource.MatchString(css) {
+		return false
+	}
+	for _, match := range cssURL.FindAllStringSubmatch(css, -1) {
+		url := strings.Trim(strings.TrimSpace(match[1]), `"'`)
+		if !strings.HasPrefix(url, "#") && !approved[url] {
+			return false
+		}
+	}
+	return true
+}
+
+// Audit the entire document, including images outside the measured sheets.
+// The browser must not be able to choose an alternate source at print time.
+func auditPrintImages(data []byte, approved map[string]bool) error {
+	doc, err := htmltoken.Parse(bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	invalid := errors.New("external or unapproved print image")
+	for node := range doc.Descendants() {
+		if node.Type != htmltoken.ElementNode {
+			continue
+		}
+		switch node.Data {
+		case "base", "picture", "source", "image", "object", "embed":
+			return invalid
+		case "style":
+			var css strings.Builder
+			for child := range node.Descendants() {
+				if child.Type == htmltoken.TextNode {
+					css.WriteString(child.Data)
+				}
+			}
+			if !printCSS(css.String(), approved) {
+				return invalid
+			}
+		}
+		hasSource := false
+		for _, attr := range node.Attr {
+			switch strings.ToLower(attr.Key) {
+			case "srcset", "imagesrcset", "poster", "background":
+				return invalid
+			case "src":
+				if node.Data != "img" || hasSource || !strings.HasPrefix(attr.Val, "data:image/") || !approved[attr.Val] {
+					return invalid
+				}
+				hasSource = true
+			case "href", "xlink:href":
+				if node.Data != "a" && !strings.HasPrefix(attr.Val, "#") {
+					return invalid
+				}
+			case "style", "fill", "stroke", "filter", "clip-path", "mask", "cursor", "marker-start", "marker-mid", "marker-end":
+				if !printCSS(attr.Val, approved) {
+					return invalid
+				}
+			}
+		}
+		if node.Data == "img" && !hasSource {
+			return invalid
+		}
+	}
+	return nil
+}
+
+func auditHTML(data []byte, expected int, approved map[string]bool) error {
 	if preset.Match(data) {
 		return errors.New("book must not contain a preset layout result")
+	}
+	if err := auditPrintImages(data, approved); err != nil {
+		return err
 	}
 	pages := sheet.FindAllSubmatch(data, -1)
 	if len(pages) != expected || !letterSize.Match(data) ||
@@ -51,11 +123,6 @@ func auditHTML(data []byte, expected int) error {
 		for _, h := range heading.FindAllSubmatch(p[1], -1) {
 			if length(h[1]) > 120 {
 				return fmt.Errorf("heading on page %d exceeds the print budget", i+1)
-			}
-		}
-		for _, img := range image.FindAll(p[1], -1) {
-			if !bytes.HasPrefix(img, []byte(`<img src="data:image/`)) {
-				return fmt.Errorf("external plate on page %d", i+1)
 			}
 		}
 	}

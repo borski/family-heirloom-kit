@@ -72,8 +72,8 @@ func checkBinding(t *testing.T, pdf bool) {
 func TestCommandFeedback(t *testing.T) {
 	t.Chdir(t.TempDir())
 	for _, tc := range []struct{ args, message string }{
-		{"version", "heirloom v0.2.8"},
-		{"--version", "heirloom v0.2.8"},
+		{"version", "heirloom v0.2.9"},
+		{"--version", "heirloom v0.2.9"},
 		{"init family", "Initialized project in family"},
 		{"dossier init memorial", "Initialized dossier in memorial"},
 	} {
@@ -172,7 +172,8 @@ func TestStockEditionWithCommonPrivateNames(t *testing.T) {
 		{"id":"b","name":"Mary","living":true},
 		{"id":"c","name":"Mark","living":true,"spouses":["a"]},
 		{"id":"d","name":"Max","living":true},
-		{"id":"e","name":"Li","living":true}],
+		{"id":"e","name":"Li","living":true},
+		{"id":"f","name":"Lang","living":true}],
 		"places":[{"name":"Pier","lat":1,"lon":2,"approved":true}]}`))
 	command(t, "build")
 	command(t, "verify")
@@ -186,6 +187,27 @@ func TestStockEditionWithCommonPrivateNames(t *testing.T) {
 	put(t, css, append(read(t, css), '\n'))
 	if err := run([]string{"build"}, io.Discard); err == nil || !strings.Contains(err.Error(), "private text") {
 		t.Fatal("modified stylesheet skipped privacy checks", err)
+	}
+}
+
+func TestGEDCOMGateOnlyAppliesToAnExport(t *testing.T) {
+	t.Chdir(t.TempDir())
+	put(t, "archive.json", []byte(`{"title":"House","people":[
+		{"id":"a","name":"First","living":false,"sex":"F","spouses":["b"]},
+		{"id":"b","name":"Second","living":false,"sex":"F"}]}`))
+	for _, cmd := range []string{"verify", "atlas", "book", "verify"} {
+		command(t, cmd)
+	}
+	privateMode(t, "dist/atlas.html")
+	privateMode(t, "dist/book.pdf")
+	if _, err := os.Stat("dist/family.ged"); !os.IsNotExist(err) {
+		t.Fatal("standalone command created a GEDCOM")
+	}
+	put(t, "dist/family.ged", []byte("stale"))
+	for _, cmd := range []string{"verify", "build"} {
+		if err := run([]string{cmd}, io.Discard); err == nil || !strings.Contains(err.Error(), "gedcom:") {
+			t.Fatal("skipped an unrepresentable export", cmd, err)
+		}
 	}
 }
 
@@ -532,7 +554,7 @@ func TestImportRefusesDirectEditorChanges(t *testing.T) {
 			} else if !bytes.Equal(read(t, target), edited) {
 				t.Fatal("overwrote a direct edit")
 			}
-			if files, err := filepath.Glob(".checks-write-*"); err != nil || len(files) != 0 {
+			if files, err := filepath.Glob(".checks-*"); err != nil || len(files) != 0 {
 				t.Fatal("left a staged import behind", err)
 			}
 		})

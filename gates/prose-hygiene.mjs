@@ -6,23 +6,29 @@ const common = [
 const first = text => /\b(?:I|me|my|mine|myself|we|us|our|ours|ourselves)\b/i.test(text.replace(/\bUS\b/g, ' '))
 const second = /\b(?:you|your|yours|yourself|yourselves)\b/i
 
-export function lint(text, voice = 'chronicle') {
+function issuesFor(stories, voice) {
   if (!['personal', 'chronicle'].includes(voice)) throw new Error('Unknown voice')
   const errors = []
-  for (const [n, line] of text.split(/\r?\n/).entries()) {
-    for (const [label, re] of common) if (re.test(line)) errors.push(`${n + 1}: ${label}`)
-    if (second.test(line) || (voice === 'chronicle' && first(line))) errors.push(`${n + 1}: narrator pronoun`)
+  let narrator = false
+  for (const [id, text] of stories) {
+    if (!text) continue
+    narrator ||= first(text)
+    for (const [label, re] of common) if (re.test(text)) errors.push(`${id}: ${label}`)
+    if (second.test(text) || (voice === 'chronicle' && first(text))) errors.push(`${id}: narrator pronoun`)
   }
-  if (voice === 'personal' && !first(text)) errors.push('Missing first person narrator')
+  if (voice === 'personal' && !narrator) errors.push('Missing first person narrator')
   return errors
 }
 
-export function checkProse(archive, voice) {
+export function lint(text, voice = 'chronicle') {
+  return issuesFor(text.split(/\r?\n/).map((line, n) => [n + 1, line]), voice)
+}
+
+export function checkProse(archive, voice = 'chronicle') {
   const en = text => typeof text === 'string' ? text : text?.en
-  const text = archive.people.filter(p => !p.living).map(p => en(voice === 'personal' ? p.personal ?? p.bio : p.bio))
-    .concat((archive.chapters ?? []).map(chapter => en(chapter.body)))
-    .filter(Boolean).join('\n')
-  const issues = lint(text, voice)
+  const stories = archive.people.filter(p => !p.living).map(p => [p.id, en(voice === 'personal' ? p.personal ?? p.bio : p.bio)])
+  for (const [i, chapter] of (archive.chapters ?? []).entries()) stories.push([`chapter ${i + 2}`, en(chapter.body)])
+  const issues = issuesFor(stories, voice)
   if (issues.length) throw new Error(issues.join('\n'))
 }
 

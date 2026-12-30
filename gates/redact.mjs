@@ -10,9 +10,10 @@ const unspaced = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script
 const normalize = value => value.replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, '')
   .replaceAll('´', "'").replaceAll('″', '"').normalize('NFKC')
 const equivalents = new Map()
-for (const group of ["'’‘ʼ′`´ʻʽ‛׳ꞌ", '"“”„‟″״«»', '-‐‑‒\u2013\u2014―−', 'iIıİ']) {
+for (const group of ["'’‘ʼ′`´ʻʽ‛׳ꞌ", '"“”„‟″״«»', '-‐‑‒\u2013\u2014―−']) {
   for (const c of group) equivalents.set(c, `[${group}]`)
 }
+for (const c of 'iIİı') equivalents.set(c, '[iIİı]\u0307?')
 for (const s of ['ss', 'SS', 'Ss', 'sS', 'ß', 'ẞ']) equivalents.set(s, '(?:ss|ß)')
 export const hasText = value => /[^\s\u0085]/u.test(normalize(value))
 const marker = '[private]'
@@ -22,6 +23,7 @@ const stripURLWhitespace = text => text.replace(/[ \t\r\n\f]/g, '')
 const inline = new Set(`a abbr b bdi bdo button cite code data del dfn em i ins kbd label mark meter output progress
   q rp rt ruby s samp small span strong sub sup time u var wbr tspan`.split(/\s+/))
 const cssAttributes = new Set('style fill stroke filter clip-path mask cursor marker-start marker-mid marker-end'.split(' '))
+export const cssAttribute = name => cssAttributes.has(name)
 const urlAttributes = new Set(`src href xlink:href srcset poster background data action formaction imagesrcset cite ping
   longdesc manifest usemap codebase archive classid`.split(/\s+/))
 const eligibleIds = source => new Set(source.people.filter(person => !hidden(person)).map(person => person.id))
@@ -62,6 +64,7 @@ function forbidden(source) {
   }
   return [...terms].filter(Boolean).map(term => {
     if (Buffer.byteLength(term) > 16 * 1024) throw new Error('Private term too long, shorten it before publication')
+    term = term.replace(/[iIİı]\u0307/gu, 'i')
     const size = [...term].length
     const short = size <= 3 && !unspaced.test(term)
     const pattern = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -92,7 +95,7 @@ function cleanPart(text, rules) {
   return result + text.slice(end)
 }
 
-export function assertCleanZeroLeak(output, source, approved = new Set()) {
+export function assertCleanZeroLeak(output, source, approved = new Set(), full = true) {
   const rules = forbidden(source)
   function check(value, person = false) {
     if (typeof value === 'string') {
@@ -101,7 +104,7 @@ export function assertCleanZeroLeak(output, source, approved = new Set()) {
         throw new Error('Private text found. Publication stopped.')
       }
     } else if (value && typeof value === 'object') {
-      if (value.living === true && (!person || value.name !== 'Living' || value.sex !== 'U' || !viewerID(value.id) ||
+      if (value.living === true && (!full || !person || value.name !== 'Living' || value.sex !== 'U' || !viewerID(value.id) ||
         !anonymousLinks(value.parents) || (Object.hasOwn(value, 'spouses') && !anonymousLinks(value.spouses)) ||
         Object.keys(value).some(key => !['name', 'sex', 'id', 'parents', 'living', 'spouses'].includes(key)))) {
         throw new Error('Living record contains identifying fields')
@@ -163,7 +166,7 @@ export function decodeEntities(text) {
 const viewerMount = `<body><div id="page"><a href="book.html">Read the book without JavaScript</a></div>
 <script type="application/json" id="archive">`
 
-function viewerIsland(html, expected, source, approved) {
+function viewerIsland(html, expected, source, approved, full) {
   let found = false
   let active = false
   let payload = ''
@@ -193,7 +196,7 @@ function viewerIsland(html, expected, source, approved) {
   }).transform(html)
   if (!found || active) throw invalid
   if (payload.trim() !== expected) throw new Error('Viewer data differs from the approved edition')
-  assertCleanZeroLeak(JSON.parse(payload), source, approved)
+  assertCleanZeroLeak(JSON.parse(payload), source, approved, full)
   return rest
 }
 
@@ -209,29 +212,41 @@ function withoutPixels(html, approved, scheme = imageURL) {
   return text + html.slice(offset)
 }
 
-function checkCSS(css, source, approved) {
-  const decoded = css.replace(/\\(?:([\da-f]{1,6})(?:\r\n|[\t\r\n\f ])?|\r\n?|[\n\f]|(.))/giu, (_, hex, literal) => {
+export function decodeCSS(css) {
+  return css.replace(/\\(?:([\da-f]{1,6})(?:\r\n|[\t\r\n\f ])?|\r\n?|[\n\f]|(.))/giu, (_, hex, literal) => {
     if (!hex) return literal ?? ''
     const value = parseInt(hex, 16)
     return value && value <= 0x10ffff && !(value >= 0xd800 && value <= 0xdfff) ? String.fromCodePoint(value) : '\ufffd'
   })
-  const text = withoutPixels(decoded, approved, dataURL)
-  if (!stockStyle(css)) assertCleanZeroLeak(text, source)
 }
 
-export function checkHTML(html, source, expected, plates = []) {
+function checkCSS(css, source, approved) {
+  const decoded = decodeCSS(css)
+  const text = withoutPixels(decoded, approved, dataURL)
+  if (!stockStyle(css)) assertCleanZeroLeak(text, source)
+  return decoded
+}
+
+export function checkHTML(html, source, expected, plates = [], full = false) {
   const approved = new Set(plates.map(p => p.src).filter(Boolean))
-  if (expected !== undefined) html = viewerIsland(html, expected, source, approved)
-  // Exempt reviewed styles (max-width, li) and actual list tag names,
-  // never custom attributes, text, comments or script literals.
-  const raw = new HTMLRewriter().on('li', {
-    element(tag) { tag.tagName = 'listitem' }
-  }).transform(html.replace(/<style>([^<]*)<\/style>/g, (tag, css) => stockStyle(css) ? '<style></style>' : tag))
-  assertCleanZeroLeak(withoutPixels(raw, approved), source)
+  if (expected !== undefined) html = viewerIsland(html, expected, source, approved, full)
+  // Inspect values, not structural names such as li and lang. Keep raw
+  // spellings too, including comments and script literals.
+  const fragments = []
+  function inspect(value) {
+    const decoded = decodeEntities(value)
+    fragments.push(decoded)
+    if (value !== decoded) fragments.push(value)
+    return decoded
+  }
   let rawText = ''
-  let css = ''
+  let body = ''
   let foreignStyle = false
-  const checkStyle = () => checkCSS(foreignStyle ? decodeEntities(css) : css, source, approved)
+  const finishRaw = () => {
+    if (rawText === 'style') checkCSS(foreignStyle ? decodeEntities(body) : body, source, approved)
+    else fragments.push(body)
+    body = rawText = ''
+  }
   let pending = ''
   let hidden = 0
   const all = { text: '', boundary: false }
@@ -241,56 +256,60 @@ export function checkHTML(html, source, expected, plates = []) {
     projection.boundary = false
     projection.text += text
   }
-  const markup = new HTMLRewriter().on('*', {
+  new HTMLRewriter().on('*', {
     element(tag) {
-      const block = !inline.has(tag.tagName)
+      let block = !inline.has(tag.tagName)
       const raw = tag.tagName === 'script' || tag.tagName === 'style'
-      const hide = raw || tag.tagName === 'template' || tag.hasAttribute('hidden')
+      let hide = raw || tag.tagName === 'template' || tag.hasAttribute('hidden')
+      for (const [key, value] of tag.attributes) {
+        if (key === 'srcdoc') throw new Error('srcdoc is not allowed')
+        const decoded = inspect(value)
+        if (key === 'type' && tag.tagName === 'input' && decoded.trim().toLowerCase() === 'hidden') {
+          block = false
+          hide = true
+        }
+        if (cssAttribute(key)) {
+          const css = checkCSS(decoded, source, approved).replace(/\/\*[\s\S]*?\*\//g, '')
+          if (key === 'style' && /display\s*:\s*none|visibility\s*:\s*hidden/i.test(css)) hide = true
+        }
+        if (urlAttributes.has(key) && dataURL.test(decoded) && !approved.has(decoded)) throw new Error('Unapproved inline image')
+      }
       const boundary = () => {
         if (!block) return
         all.boundary = true
         if (!hidden && !hide) visible.boundary = true
       }
       boundary()
-      if (tag.tagName === 'li') tag.tagName = 'listitem'
-      for (const [key, value] of tag.attributes) {
-        if (key === 'srcdoc') throw new Error('srcdoc is not allowed')
-        if (cssAttributes.has(key)) checkCSS(decodeEntities(value), source, approved)
-        if (!urlAttributes.has(key)) continue
-        const url = decodeEntities(value)
-        if (dataURL.test(url) && !approved.has(url)) throw new Error('Unapproved inline image')
-      }
       if (!tag.canHaveContent) return
       if (hide) hidden++
       if (raw) {
         rawText = tag.tagName
         foreignStyle = tag.namespaceURI !== 'http://www.w3.org/1999/xhtml'
-        tag.setInnerContent('')
       }
       if (block || hide) tag.onEndTag(() => {
         boundary()
         if (hide) hidden--
-        if (raw) {
-          if (rawText === 'style') checkStyle()
-          css = rawText = ''
-        }
+        if (raw) finishRaw()
       })
     }
   }).onDocument({
+    comments(comment) { inspect(comment.text) },
     text(chunk) {
-      if (rawText === 'style') css += chunk.text
-      if (rawText) return
+      if (rawText) {
+        body += chunk.text
+        return
+      }
       pending += chunk.text
       if (chunk.lastInTextNode) {
-        const text = decodeEntities(pending)
+        const text = inspect(pending)
         append(all, text)
         if (!hidden) append(visible, text)
         pending = ''
       }
     }
   }).transform(html)
-  if (css) checkStyle()
-  assertCleanZeroLeak(withoutPixels(decodeEntities(markup), approved), source)
+  if (rawText) finishRaw()
+  assertCleanZeroLeak(withoutPixels(fragments.join('"'), approved), source)
   assertCleanZeroLeak(all.text, source)
   assertCleanZeroLeak(visible.text, source)
 }

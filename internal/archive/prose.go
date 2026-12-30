@@ -61,7 +61,7 @@ func (a Archive) Prose(voice string) error {
 		checkStory(p.ID, p.Story(voice))
 	}
 	for i, c := range a.Chapters {
-		checkStory(fmt.Sprintf("chapter %d", i+1), c.Body.EN)
+		checkStory(fmt.Sprintf("chapter %d", i+2), c.Body.EN)
 	}
 	if voice == "personal" && !narrator {
 		issues = append(issues, "missing first person narrator")

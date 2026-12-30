@@ -97,6 +97,18 @@ test('surname and punctuation equivalence works in both directions', () => {
   }
 })
 
+test('living dotted I names redact and verify in both directions after lowercasing', () => {
+  for (const name of ['İpek', 'i\u0307pek']) {
+    for (const spelling of ['İpek', 'i\u0307pek', 'IPEK', 'ıpek']) {
+      const source = { title: `For ${spelling}`, people: [{ id: 'a', name, living: true }] }
+      const clean = redact(validate(source))
+      expect(clean.title).toBe('For [private]')
+      expect(() => assertCleanZeroLeak({ ...clean, title: source.title }, source)).toThrow(/Private text/)
+      expect(() => checkHTML(`<p>${source.title}</p>`, source)).toThrow(/Private text/)
+    }
+  }
+})
+
 test('only generated anonymous names can use the protected word Living', () => {
   for (const explicit of [true, false]) {
     const source = { title: 'Living', privateTerms: explicit ? ['Living'] : [], people: [
@@ -297,8 +309,35 @@ test('both complete and hidden-free HTML projections expose private names', () =
     '<p>Mar<span hidden>draft</span>tin</p>', '<span hidden>Martin</span>', '<p>Mar<label>tin</label></p>',
     '<span hidden>Mar<em>tin</em></span>', 'Mar<div hidden="until-found"><b hidden>draft</b></div>tin',
     '<p>Mar<script>0</script>tin</p>', '<p>Mar<style>b{}</style>tin</p>', '<p>Mar<template>draft</template>tin</p>',
-    '<p>Mar<br hidden>tin</p>', '<p>Mar<span hidden><b>draft</b></span><label>tin</label></p>'
+    '<p>Mar<br hidden>tin</p>', '<p>Mar<span hidden><b>draft</b></span><label>tin</label></p>',
+    '<p>Mar<input type="hidden">tin</p>', '<p>Mar<INPUT TYPE=hidd&#101\x3bn>tin</p>',
+    '<span hidden>Mar<input type="hidden">tin</span>',
+    '<p>Mar<span style="display:none">draft</span>tin</p>', '<p>Mar<span style="VISIBILITY : hidden">draft</span>tin</p>',
+    'Mar<div style="display:/**/none"><b>draft</b></div>tin', String.raw`<p>Mar<span style="d\69 splay\3a n\6f ne">x</span>tin</p>`,
+    '<p>Mar<span style="visibility&#58\x3b\\68 idden!important">draft</span>tin</p>', '<span style="display:none">Mar<b>tin</b></span>'
   ]) expect(() => checkHTML(text, source)).toThrow(/Private text/)
+  for (const text of ['<p>Mar<input type="text">tin</p>', '<p>Mar<span style="display:inline">x</span>tin</p>']) {
+    expect(() => checkHTML(text, source)).not.toThrow()
+  }
+})
+
+test('element text and attribute values are scanned without checking structural names', () => {
+  const source = { people: [{ id: 'a', name: 'Lang', living: true }] }
+  expect(() => checkHTML('<html lang="en"><p data-lang="es">Story</p></html>', source)).not.toThrow()
+  for (const text of ['<html lang="Lang">', '<p title="> L&#97\x3bng">', '<p data-x=LANG>', '<p title="ok" title="Lang">',
+    '<p>L<em>ang</em></p>', '<script>"Lang"</script>', '<!-- Lang -->', '<style>p::before{content:"Lang"}</style>',
+    '<input type="hidden" value="Lang">']) expect(() => checkHTML(text, source)).toThrow(/Private text/)
+})
+
+test('only the fuller viewer may contain anonymous living people', () => {
+  const source = { people: [{ id: 'a', name: 'Hidden Finch', living: true }] }
+  const data = JSON.stringify({ people: redact(source).people })
+  const html = `<script type="application/json" id="archive">${data}</script>`
+  expect(() => checkHTML(html, source, data)).toThrow(/Living record/)
+  expect(() => checkHTML(html, source, data, [], false)).toThrow(/Living record/)
+  expect(() => checkHTML(html, source, data, [], true)).not.toThrow()
+  const bad = data.replace('"parents":[]', '"parents":[],"born":2001')
+  expect(() => checkHTML(html.replace(data, bad), source, bad, [], true)).toThrow(/Living record/)
 })
 
 test('all data URL media types require exact cleaned-plate approval in attributes, CSS and viewer sources', () => {
@@ -559,6 +598,13 @@ test('narrator and prose checks reject mixed voice, punctuation, research terms 
   expect(lint('A ship passed.')).toEqual([])
   expect(() => lint('Words', 'other')).toThrow()
   for (const voice of ['chronicle', 'personal']) checkProse(redact(demo), voice)
+})
+
+test('archive prose diagnostics identify the printed chapter rather than a concatenated line', () => {
+  const archive = { people: [{ id: 'p1', bio: 'One.\nTwo.\nThree.' }],
+    chapters: [{ body: 'They sailed.' }, { body: { en: 'We sailed.' } }] }
+  expect(() => checkProse(archive, 'chronicle')).toThrow('chapter 3: narrator pronoun')
+  expect(lint('They sailed.\nWe sailed.')).toEqual(['2: narrator pronoun'])
 })
 
 test('GEDCOM collapses repeated partner pairs in either order while retaining later children', () => {
