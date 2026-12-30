@@ -3,7 +3,7 @@ const common = [
   ['stock phrase', /\b(?:tapestry|delv(?:e[ds]?|ing)|leverage[ds]?|testament to|quietly|rich history|stands as (?:a|an)\b|in the heart of|woven into|journey through|remarkably)\b/i],
   ['research jargon', /\b(?:research wave|confidence score|archive metadata|GEDCOM|MCP|source packet|evidence wave|OCR|blind read|provenance chain)\b/i]
 ]
-const first = /\b(?:I|me|my|mine|myself|we|us|our|ours|ourselves)\b/i
+const first = text => /\b(?:I|me|my|mine|myself|we|us|our|ours|ourselves)\b/i.test(text.replace(/\bUS\b/g, ' '))
 const second = /\b(?:you|your|yours|yourself|yourselves)\b/i
 
 export function lint(text, voice = 'chronicle') {
@@ -11,9 +11,9 @@ export function lint(text, voice = 'chronicle') {
   const errors = []
   for (const [n, line] of text.split(/\r?\n/).entries()) {
     for (const [label, re] of common) if (re.test(line)) errors.push(`${n + 1}: ${label}`)
-    if (second.test(line) || (voice === 'chronicle' && first.test(line))) errors.push(`${n + 1}: narrator pronoun`)
+    if (second.test(line) || (voice === 'chronicle' && first(line))) errors.push(`${n + 1}: narrator pronoun`)
   }
-  if (voice === 'personal' && !first.test(text)) errors.push('Missing first person narrator')
+  if (voice === 'personal' && !first(text)) errors.push('Missing first person narrator')
   return errors
 }
 

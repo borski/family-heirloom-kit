@@ -3,17 +3,18 @@ import { Database } from 'bun:sqlite'
 import { createHash } from 'node:crypto'
 import fs, { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { load, options, read, root, script, themes } from '../lib/archive.mjs'
+import { css, load, options, read, root, script, themes } from '../lib/archive.mjs'
 import { stageBuild } from '../lib/output.mjs'
 import { build } from '../site/build.mjs'
 import { auditHTML, measured } from '../book/audit.mjs'
 import { auditPDF, buildBook } from '../book/build.mjs'
 import { buildAtlas } from '../atlas/build.mjs'
-import { checkHTML, redact } from '../gates/redact.mjs'
+import { assertCleanZeroLeak, checkHTML, redact } from '../gates/redact.mjs'
 import { fromVault } from '../importers/from-vault.mjs'
 import { verifyWave } from '../swarm/verify-wave.mjs'
 import { board } from '../swarm/tk.mjs'
 import demo from '../examples/demo-family/archive.json'
+import digests from '../lib/vendor.json'
 
 let dir
 beforeEach(() => { dir = mkdtempSync(join(root, '.checks-test-')) })
@@ -25,12 +26,15 @@ const mode = path => statSync(file(path)).mode & 0o777
 test('the package, CLI and showcase advertise one version and document unlinked GEDCOM exports', () => {
   const read = name => readFileSync(join(root, name), 'utf8')
   const { version } = JSON.parse(read('package.json'))
-  expect(version).toBe('0.2.6')
+  expect(version).toBe('0.2.7')
   expect(read('cmd/heirloom/main.go')).toContain(`heirloom v${version}`)
   for (const page of ['index', 'attribution']) expect(read(`docs-site/${page}.html`)).toContain(`Family Heirloom Kit · ${version}`)
   expect(read('README.md')).toContain('unlinked people and separate branches')
   expect(read('README.md')).not.toContain('requires one connected family')
   expect(read('README.md')).toContain('heirloom eject worker')
+  expect(read('README.md')).toContain('Unix advisory locking')
+  expect(read('README.md')).toContain('`bun run verify` runs `bun test`')
+  expect(read('README.md')).toContain('Run `heirloom verify` in your private project')
   expect(read('README.md')).toContain('umask 077\nmkdir -p private\nbun importers/from-gedcom.mjs')
   expect(read('docs/ARCHIVE-PLAYBOOK.md')).toContain('../README.md#work-together')
   for (const name of ['README.md', 'project/README.md']) expect(read(name)).toContain('\n## Work together\n')
@@ -249,6 +253,19 @@ test('manifest balances Markdown destinations and checks every local srcset cand
   }
 })
 
+test('nested Markdown quotes and lists cannot hide evidence definitions', () => {
+  writeFileSync(file('scan.pdf'), 'record')
+  for (const prefix of ['> ', '\t>> ', ' > > ', '- ', '* ', '+\t', '1. ', '12) ', '> - > 2. ']) {
+    for (const separator of [' ', `\r\n${prefix}  `]) {
+      const text = `See [scan].\r\n${prefix}[scan]:${separator}`
+      writeFileSync(file('log.md'), text + '<scan.pdf>')
+      expect(verifyWave(dir, true)).toHaveLength(2)
+      writeFileSync(file('log.md'), text + 'missing.pdf')
+      expect(() => verifyWave(dir, true)).toThrow(/link/)
+    }
+  }
+})
+
 test('manifest rejects special entries instead of silently skipping them', () => {
   writeFileSync(file('record.txt'), 'regular')
   expect(Bun.spawnSync(['mkfifo', file('pipe')]).exitCode).toBe(0)
@@ -302,8 +319,8 @@ test('both importers write JSON only and restrict redirected draft permissions',
   }
 })
 
-test('vault preserves private aliases and uses lexical filename order', () => {
-  writeFileSync(file('Z.md'), `---\nname: Person\naliases: [Blue Finch, "Bird, Sea", 'Old Nick']\n---\n`)
+test('vault preserves private aliases behind a UTF-8 BOM and uses lexical filename order', () => {
+  writeFileSync(file('Z.md'), `\ufeff---\r\nname: Person\r\naliases: [Blue Finch, "Bird, Sea", 'Old Nick']\r\n---\r\n`)
   writeFileSync(file('a.md'), '---\nname: Public\nliving: false\nbio: Blue Finch and Bird, Sea met Old Nick\n---\n')
   const source = fromVault(dir)
   expect(source.people.map(p => p.id)).toEqual(['Z', 'a'])
@@ -412,6 +429,82 @@ test('checkout edits cannot become their own vendor digest or skip first-party s
   } finally {
     process.chdir(cwd)
   }
+})
+
+test('reviewed digests bind exact stock script bytes and complete layout styles', () => {
+  const styles = {
+    site: css('site/viewer.css'), atlas: css('atlas/atlas.css'), book: css('book/print.css'),
+    dossier: css('book/print.css') + read('dossier/print.css') + '\n'
+  }
+  for (const [key, digest] of Object.entries(digests)) {
+    const bytes = key.startsWith('style:') ? styles[key.slice(6)] : readFileSync(join(root, key))
+    expect(createHash('sha256').update(bytes).digest('hex')).toBe(digest)
+  }
+})
+
+test('reviewed scripts and styles support common private names but a one-byte edit restores the full scan', async () => {
+  const source = { title: 'House', people: [{ id: 'a', name: 'First', living: false },
+    ...['Mary', 'Mark', 'Max', 'Li'].map((name, i) => ({ id: `h${i}`, name, living: true }))],
+    places: [{ name: 'Pier', lat: 1, lon: 2, approved: true }] }
+  writeFileSync(file('archive.json'), JSON.stringify(source))
+  await build(options(['--input', file('archive.json'), '--out', file('site')]))
+  expect(text('site/atlas.html')).toContain('<li data-lat="1"')
+  const paths = ['site/intake.js', 'site/viewer.js', 'site/globe.js', 'site/worker/_worker.js', 'atlas/atlas.js']
+  const stock = paths.map(path => [path, read(path)])
+  const cwd = process.cwd()
+  try {
+    process.chdir(dir)
+    for (const [path, contents] of stock) {
+      const override = join('templates', path)
+      mkdirSync(join(override, '..'), { recursive: true })
+      writeFileSync(override, contents)
+      expect(script(source, path)).toBe(contents)
+      writeFileSync(override, contents + '\n')
+      expect(() => script(source, path)).toThrow(/Private text/)
+    }
+  } finally {
+    process.chdir(cwd)
+  }
+  const atlas = text('site/atlas.html')
+  for (const html of [atlas.replace('</style>', '\n</style>'), '<li>Li</li>', '<li title="Li">Item</li>',
+    '<script>const text = "Li"</script>', '<!-- Li -->']) {
+    expect(() => checkHTML(html, source)).toThrow(/Private text/)
+  }
+})
+
+test('anonymous spouse declarations survive only in the full viewer in either direction', async () => {
+  const source = { title: 'House', people: [
+    { id: 'h', name: 'Hidden Finch', living: true, born: 1981, bio: 'Secret', spouses: ['a', 'x'] },
+    { id: 'a', name: 'First', living: false, spouses: ['b', 'x'] },
+    { id: 'x', name: 'Withheld', living: false, private: true, died: 2002 },
+    { id: 'b', name: 'Second', living: false }
+  ] }
+  writeFileSync(file('archive.json'), JSON.stringify(source))
+  await build(options(['--input', file('archive.json'), '--out', file('site')]))
+  const viewer = name => JSON.parse(text(`site/${name}.html`).match(/id="archive">([\s\S]+?)<\/script>/)[1]).people
+  const full = viewer('full')
+  expect(full[0]).toEqual({ id: 'p3', name: 'Living', living: true, sex: 'U', parents: [], spouses: ['p1', 'p4'] })
+  expect(full[1].spouses).toEqual(['p2', 'p4'])
+  expect(JSON.stringify(full)).not.toMatch(/Hidden|Withheld|1981|2002|Secret/)
+  expect(viewer('index').map(p => p.id)).toEqual(['p1', 'p2'])
+  expect(viewer('index')[0].spouses).toEqual(['p2'])
+  expect(redact(source).people[0].spouses).toBeUndefined()
+  for (const bad of [{ spouses: ['original'] }, { spouses: [{ name: 'Original' }] }, { born: 2001 }]) {
+    expect(() => assertCleanZeroLeak({ ...full[0], ...bad }, source)).toThrow(/identifying fields/)
+  }
+})
+
+test('default later biographies show escaped quotes and include them in the page budget', async () => {
+  const quote = 'Wind & water. '.repeat(13)
+  writeFileSync(file('archive.json'), JSON.stringify({ title: 'House', people: [
+    { id: 'a', name: 'First', living: false },
+    { id: 'b', name: 'Second', living: false, quote: { en: quote } },
+    { id: 'c', name: 'Third', living: false, quote }
+  ] }))
+  await buildBook(options(['--input', file('archive.json'), '--out', file('site')]))
+  const book = text('site/book.html')
+  expect(auditHTML(book)).toBe(5)
+  expect(book.split(`<blockquote>${quote.replaceAll('&', '&amp\x3b')}</blockquote>`)).toHaveLength(3)
 })
 
 test('public book and viewer use dense IDs and all entry templates receive escaped quotes', async () => {
@@ -526,6 +619,11 @@ test('atlas coordinates stay in fixed decimal notation', async () => {
   const html = text('site/atlas.html')
   expect(html).toContain('data-lat="0.00001" data-lon="-0.0000000123"')
   expect(html).toContain('0.00001, -0.0000000123')
+  writeFileSync(input, JSON.stringify({ title: 'Example', people: [{ id: 'a', name: 'Public', living: false }],
+    places: [0, .125, 160].map(lon => ({ name: 'Port', lat: 0, lon, approved: true })) }))
+  await buildAtlas(options(['--input', input, '--out', file('site')]))
+  expect(text('site/atlas.html')).toContain('55.476563,190.000000')
+  expect(text('site/atlas.html')).toContain('translate(55.476563 190.000000)')
 })
 
 test('scan boxes use fixed decimal coordinates without signed zero', async () => {
@@ -562,6 +660,32 @@ test('a failed second atlas write leaves both live files intact', async () => {
     stub.mockRestore()
   }
   for (const name of ['atlas.html', 'atlas.js']) expect(text(name)).toBe('previous')
+})
+
+test('a failed live rename rolls back overwritten files, new files and a stale PDF', async () => {
+  const out = file('dist')
+  mkdirSync(out)
+  const live = ['atlas.html', 'book.html', 'book.pdf', 'viewer.js']
+  for (const name of live) writeFileSync(join(out, name), `old ${name}`)
+  const prepare = stage => {
+    for (const name of ['atlas.html', 'atlas.js', 'book.html']) writeFileSync(join(stage, name), 'new')
+  }
+  const rename = fs.renameSync
+  const stub = spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+    if (from.includes('.checks-build-') && to === join(out, 'book.html')) throw new Error('failed live rename')
+    return rename(from, to)
+  })
+  try {
+    await expect(stageBuild(out, prepare)).rejects.toThrow('failed live rename')
+  } finally {
+    stub.mockRestore()
+  }
+  expect(readdirSync(out).sort()).toEqual(live)
+  for (const name of live) expect(text(`dist/${name}`)).toBe(`old ${name}`)
+  await stageBuild(out, prepare)
+  expect(text('dist/book.html')).toBe('new')
+  expect(existsSync(file('dist/book.pdf'))).toBe(false)
+  expect(readdirSync(dir).filter(name => name.startsWith('.checks-'))).toBeEmpty()
 })
 
 test('Chromium resolves a PATH name, isolates each profile and leaves live book files untouched on failed audits', () => {

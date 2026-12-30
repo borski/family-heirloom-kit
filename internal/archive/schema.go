@@ -43,21 +43,32 @@ var schema = func() rule {
 
 type object = map[string]any
 
+var unsafeString = regexp.MustCompile(`[\x01-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\x{fffc}]`)
+
+func checkString(s string) error {
+	if strings.ContainsRune(s, 0) {
+		return errors.New("NUL in JSON string")
+	}
+	if unsafeString.MatchString(s) {
+		return errors.New("unsafe control or object replacement character in JSON string")
+	}
+	return nil
+}
+
 // CheckJSONKeys checks decoded strings before unmarshaling. A map or struct
-// loses repeated keys, and HTML can drop NULs that split a private term.
+// loses repeated keys, and controls can split an otherwise private term.
 func CheckJSONKeys(data []byte) error {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	invalid := errors.New("invalid JSON")
-	nul := errors.New("NUL in JSON string")
 	var value func() error
 	value = func() error {
 		token, err := dec.Token()
 		if err != nil {
 			return invalid
 		}
-		if s, ok := token.(string); ok && strings.ContainsRune(s, 0) {
-			return nul
+		if s, ok := token.(string); ok {
+			return checkString(s)
 		}
 		if token != json.Delim('{') && token != json.Delim('[') {
 			return nil
@@ -70,8 +81,8 @@ func CheckJSONKeys(data []byte) error {
 				if err != nil || !ok {
 					return invalid
 				}
-				if strings.ContainsRune(name, 0) {
-					return nul
+				if err := checkString(name); err != nil {
+					return err
 				}
 				// encoding/json also matches struct fields case-insensitively.
 				name = strings.ToUpper(name)

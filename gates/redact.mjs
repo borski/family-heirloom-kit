@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto'
+import vendor from '../lib/vendor.json'
+
 // Unknown life status stays private. Relationships use fresh keys, never source IDs.
 const hidden = person => person.living !== false || person.private === true
 const contact = /^(?:email|phone|address|birthDate|dob|location|contact|notes|privateTerms)$/i
@@ -6,12 +9,20 @@ const unspaced = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script
 const normalize = value => value.replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, '').normalize('NFKC')
 export const hasText = value => /[^\s\u0085]/u.test(normalize(value))
 const marker = '[private]'
-const imageURL = /data[ \t\r\n\f]*:[^"'>)]*?image\//i
+const dataURL = /d[ \t\r\n\f]*a[ \t\r\n\f]*t[ \t\r\n\f]*a[ \t\r\n\f]*:/i
+const imageURL = new RegExp(dataURL.source + `[^"'>)]*?image/`, 'i')
 const stripURLWhitespace = text => text.replace(/[ \t\r\n\f]/g, '')
-const blocks = new Set(`p div li ul ol h1 h2 h3 h4 h5 h6 section article header footer nav aside main figure figcaption
-  blockquote tr td th dt dd br hr title pre table`.split(/\s+/))
+const inline = new Set(`a abbr b bdi bdo cite code data del dfn em i ins kbd mark q rp rt ruby s samp small span strong
+  sub sup time u var wbr tspan`.split(/\s+/))
+const cssAttributes = new Set('style fill stroke filter clip-path mask cursor marker-start marker-mid marker-end'.split(' '))
+const urlAttributes = new Set(`src href xlink:href srcset poster background data action formaction imagesrcset cite ping
+  longdesc manifest usemap codebase archive classid`.split(/\s+/))
 const eligibleIds = source => new Set(source.people.filter(person => !hidden(person)).map(person => person.id))
 const publicSubjects = (item, eligible) => (item.subjects ?? []).every(id => eligible.has(id))
+const viewerID = id => typeof id === 'string' && /^p[1-9]\d*$/.test(id)
+const anonymousLinks = ids => Array.isArray(ids) && ids.every(viewerID)
+const styles = new Set(Object.entries(vendor).filter(([key]) => key.startsWith('style:')).map(([, hash]) => hash))
+const stockStyle = css => styles.has(createHash('sha256').update(css).digest('hex'))
 
 export function approvedItems(source, items) {
   const eligible = eligibleIds(source)
@@ -52,7 +63,7 @@ function forbidden(source) {
     let left = `(?<!${letter})`
     if (short && size >= 2) {
       const clitics = /^\p{Script=Hebrew}+$/u.test(term) ? 'ובלמכש' : /^\p{Script=Arabic}+$/u.test(term) ? 'وبلكف' : ''
-      if (clitics) left = `(?:${left}|(?<=${left}[${clitics}]))`
+      if (clitics) left = `(?:${left}|(?<=${left}[${clitics}]{1,3}))`
     }
     const word = short ? `${left}${pattern}(?!${letter})` : pattern
     // Look ahead to include overlapping occurrences of the same term.
@@ -83,14 +94,18 @@ export function assertCleanZeroLeak(output, source, approved = new Set()) {
         throw new Error('Private text found. Publication stopped.')
       }
     } else if (value && typeof value === 'object') {
-      if (value.living === true && (value.name !== 'Living' || value.sex !== 'U' ||
-        Object.keys(value).some(key => !['name', 'sex', 'id', 'parents', 'living'].includes(key)))) {
+      if (value.living === true && (value.name !== 'Living' || value.sex !== 'U' || !viewerID(value.id) ||
+        !anonymousLinks(value.parents) || (Object.hasOwn(value, 'spouses') && !anonymousLinks(value.spouses)) ||
+        Object.keys(value).some(key => !['name', 'sex', 'id', 'parents', 'living', 'spouses'].includes(key)))) {
         throw new Error('Living record contains identifying fields')
       }
       for (const [key, child] of Object.entries(value)) {
         if (contact.test(key) || key === 'private' || key === 'aliases') throw new Error('Private field found')
         if (!viewerKey.test(key)) check(key)
-        if (key === 'src' && approved.has(child)) continue
+        if (key === 'src' && typeof child === 'string') {
+          if (approved.has(child)) continue
+          if (dataURL.test(child)) throw new Error('Unapproved inline image')
+        }
         if (key === 'sex' && ['M', 'F', 'U'].includes(child)) continue
         if ((key === 'born' || key === 'died') && typeof child === 'number') check(String(child))
         check(child)
@@ -151,11 +166,11 @@ function viewerIsland(html, expected, source, approved) {
   return rest
 }
 
-function withoutPixels(html, approved) {
+function withoutPixels(html, approved, scheme = imageURL) {
   let text = ''
   let offset = 0
-  for (const match of html.matchAll(new RegExp(imageURL.source + '[^"\'<>`)]*', 'gi'))) {
-    const url = match[0].replaceAll('&#43\x3b', '+')
+  for (const match of html.matchAll(new RegExp(scheme.source + '[^"\'<>`)]*', 'gi'))) {
+    const url = scheme === imageURL ? match[0].replaceAll('&#43\x3b', '+') : match[0]
     if (!approved.has(url)) throw new Error('Unapproved inline image')
     text += html.slice(offset, match.index) + url.slice(0, url.indexOf(',') + 1)
     offset = match.index + match[0].length
@@ -169,40 +184,48 @@ function checkCSS(css, source, approved) {
     const value = parseInt(hex, 16)
     return value && value <= 0x10ffff && !(value >= 0xd800 && value <= 0xdfff) ? String.fromCodePoint(value) : '\ufffd'
   })
-  if (/[ \t\r\n\f]/.test(decoded)) withoutPixels(stripURLWhitespace(decoded), approved)
-  assertCleanZeroLeak(withoutPixels(decoded, approved), source)
+  const text = withoutPixels(decoded, approved, dataURL)
+  if (!stockStyle(css)) assertCleanZeroLeak(text, source)
 }
 
 export function checkHTML(html, source, expected, plates = []) {
   const approved = new Set(plates.map(p => p.src).filter(Boolean))
   if (expected !== undefined) html = viewerIsland(html, expected, source, approved)
-  assertCleanZeroLeak(withoutPixels(html, approved), source)
+  // Exempt reviewed styles (max-width, li) and actual list tag names,
+  // never attributes, text, comments or script literals.
+  const raw = new HTMLRewriter().on('li', {
+    element(tag) { tag.tagName = 'listitem' }
+  }).transform(html.replace(/<style>([^<]*)<\/style>/g, (tag, css) => stockStyle(css) ? '<style></style>' : tag))
+  assertCleanZeroLeak(withoutPixels(raw, approved), source)
   let rawText = ''
   let css = ''
+  let foreignStyle = false
+  const checkStyle = () => checkCSS(foreignStyle ? decodeEntities(css) : css, source, approved)
   let pending = ''
   let visible = ''
   let boundary = false
   const markup = new HTMLRewriter().on('*', {
     element(tag) {
-      if (blocks.has(tag.tagName)) {
-        boundary = true
-        if (!tag.selfClosing && tag.tagName !== 'br' && tag.tagName !== 'hr') tag.onEndTag(() => { boundary = true })
-      }
+      const block = !inline.has(tag.tagName)
+      if (block) boundary = true
+      if (tag.tagName === 'li') tag.tagName = 'listitem'
       for (const [key, value] of tag.attributes) {
         if (key === 'srcdoc') throw new Error('srcdoc is not allowed')
-        if (key === 'style') checkCSS(decodeEntities(value), source, approved)
-        if (!['src', 'href', 'xlink:href', 'srcset', 'poster', 'background'].includes(key)) continue
-        const url = stripURLWhitespace(decodeEntities(value))
-        if (imageURL.test(url) && !approved.has(url)) throw new Error('Unapproved inline image')
+        if (cssAttributes.has(key)) checkCSS(decodeEntities(value), source, approved)
+        if (!urlAttributes.has(key)) continue
+        const url = decodeEntities(value)
+        if (dataURL.test(url) && !approved.has(url)) throw new Error('Unapproved inline image')
       }
-      if (!tag.selfClosing && (tag.tagName === 'script' || tag.tagName === 'style')) {
+      if (tag.canHaveContent && (tag.tagName === 'script' || tag.tagName === 'style')) {
         rawText = tag.tagName
+        foreignStyle = tag.namespaceURI !== 'http://www.w3.org/1999/xhtml'
         tag.onEndTag(() => {
-          if (rawText === 'style') checkCSS(css, source, approved)
+          boundary = true
+          if (rawText === 'style') checkStyle()
           css = rawText = ''
         })
         tag.setInnerContent('')
-      }
+      } else if (block && tag.canHaveContent) tag.onEndTag(() => { boundary = true })
     }
   }).onDocument({
     text(chunk) {
@@ -217,7 +240,7 @@ export function checkHTML(html, source, expected, plates = []) {
       }
     }
   }).transform(html)
-  if (css) checkCSS(css, source, approved)
+  if (css) checkStyle()
   assertCleanZeroLeak(withoutPixels(decodeEntities(markup), approved), source)
   assertCleanZeroLeak(visible, source)
 }
@@ -262,6 +285,16 @@ export function redact(source) {
   const output = { title: clean(source.title), people, plates, places, chapters }
   assertCleanZeroLeak(output, source)
   return output
+}
+
+// Restore one-way spouse declarations only for the fuller viewer. The
+// default projection never receives a spouse link to an anonymous person.
+export function fullPeople(source, people) {
+  const ids = new Map(source.people.map((p, i) => [p.id, people[i].id]))
+  return people.map((p, i) => {
+    const spouses = source.people[i].spouses
+    return spouses?.length ? { ...p, spouses: spouses.map(id => ids.get(id)) } : p
+  })
 }
 
 if (import.meta.main) {

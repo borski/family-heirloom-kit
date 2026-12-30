@@ -14,6 +14,8 @@ function tile({ lat, lon }) {
   return `${street}/tile/${zoom}/${y}/${x}`
 }
 
+const coordinate = value => (Math.sign(value) * Math.round(Math.abs(value) * 1e6) / 1e6).toFixed(6)
+
 function vector(places) {
   if (!places.length) return '<p>No stops approved for publication.</p>'
   const cos = Math.max(.01, Math.cos(places[0].lat * Math.PI / 180))
@@ -25,8 +27,8 @@ function vector(places) {
   const bottom = Math.max(...y)
   const scale = Math.min(610 / Math.max(right - left, .00001), 290 / Math.max(bottom - top, .00001))
   const points = places.map((_, i) => [
-    (360 + (x[i] - (left + right) / 2) * scale).toFixed(6),
-    (190 + (y[i] - (top + bottom) / 2) * scale).toFixed(6)
+    coordinate(360 + (x[i] - (left + right) / 2) * scale),
+    coordinate(190 + (y[i] - (top + bottom) / 2) * scale)
   ])
   return render('atlas/route.html', {
     Points: points.join(' '),

@@ -62,7 +62,7 @@ async function writeBook(config, stage, { archive, source, archiveDigest }) {
       Source: escape(person.source ?? ''), Quote: escape(en(person.quote))
     })
     const size = Math.max([...en(person.bio)].length, [...en(person.personal)].length) +
-      [...(person.source ?? '')].length + [...person.name].length
+      [...(person.source ?? '')].length + [...person.name].length + [...en(person.quote)].length
     const units = !i || size > 475 ? 3 : size > 170 ? 2 : 1
     if (used + units > 3) {
       pages.push(content)

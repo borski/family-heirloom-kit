@@ -30,7 +30,7 @@ function list(value = '') {
 export function fromVault(dir) {
   const people = []
   for (const path of notes(dir)) {
-    const note = readFileSync(path, 'utf8').replaceAll('\r\n', '\n')
+    const note = readFileSync(path, 'utf8').replace(/^\ufeff/, '').replaceAll('\r\n', '\n')
     const block = note.match(/^---\n([\s\S]*?)\n---(?:\n|$)/)
     if (!block) continue
     const fields = Object.create(null)

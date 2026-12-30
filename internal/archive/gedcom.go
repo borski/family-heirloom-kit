@@ -299,6 +299,7 @@ func ImportGEDCOM(data []byte) ([]byte, error) {
 		return nil, errors.New("expected complete GEDCOM 5.5.1")
 	}
 	linked := map[string]bool{}
+	partners := map[[2]string]bool{}
 	for _, r := range records {
 		if r.kind == "INDI" {
 			if r.restricted {
@@ -330,9 +331,13 @@ func ImportGEDCOM(data []byte) ([]byte, error) {
 			parents = append(parents, refs[key].person["id"].(string))
 		}
 		if len(parents) == 2 {
-			p := refs[r.parents[0]].person
-			spouses, _ := p["spouses"].([]string)
-			p["spouses"] = append(spouses, parents[1])
+			pair := [2]string{min(parents[0], parents[1]), max(parents[0], parents[1])}
+			if !partners[pair] {
+				partners[pair] = true
+				p := refs[r.parents[0]].person
+				spouses, _ := p["spouses"].([]string)
+				p["spouses"] = append(spouses, parents[1])
+			}
 		}
 		for _, key := range r.children {
 			if refs[key] == nil || refs[key].person == nil || linked[key] {

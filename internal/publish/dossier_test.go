@@ -76,6 +76,17 @@ func TestReviewedMemorial(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, change := range [][2]string{
+		{`"title": "In remembrance"`, `"title": "Demo\u0001Finch"`},
+		{`"citations": ["Libro`, `"citations": ["O\u0092Brien`},
+		{`"es": {`, `"e\ufffcs": {`},
+		{`"archive": {`, `"archive": {"privateTerms":["A\u007fB"],`},
+	} {
+		changed := bytes.Replace(data, []byte(change[0]), []byte(change[1]), 1)
+		if _, _, err := readMemorial(changed, "en"); err == nil || !strings.Contains(err.Error(), "unsafe control") {
+			t.Fatal("expected control failure before selecting an edition", err)
+		}
+	}
+	for _, change := range [][2]string{
 		{`"title": "In remembrance"`, `"title": "In\u0000 remembrance"`},
 		{`"citations": ["Libro`, `"citations": ["Li\u0000bro`},
 		{`"es": {`, `"e\u0000s": {`},

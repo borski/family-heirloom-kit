@@ -138,6 +138,9 @@ func entryBreaks(a archive.Archive) []bool {
 		}
 		size := max(utf8.RuneCountInString(p.Story("chronicle")), utf8.RuneCountInString(p.Story("personal"))) +
 			utf8.RuneCountInString(p.Source) + utf8.RuneCountInString(p.Name)
+		if p.Quote != nil {
+			size += utf8.RuneCountInString(p.Quote.EN)
+		}
 		units := 1
 		if size > 170 {
 			units = 2
@@ -333,6 +336,11 @@ func tile(p archive.Place) string {
 	return fmt.Sprintf("%s/tile/13/%d/%d", street, y, x)
 }
 
+// Round half away from zero before formatting, including exact binary ties.
+func coordinate(value float64) string {
+	return strconv.FormatFloat(math.Round(value*1e6)/1e6+0, 'f', 6, 64)
+}
+
 func (r renderer) route(places []archive.Place) (template.HTML, error) {
 	if len(places) == 0 {
 		return "<p>No stops approved for publication.</p>", nil
@@ -348,8 +356,8 @@ func (r renderer) route(places []archive.Place) (template.HTML, error) {
 	var points []string
 	for i, p := range places {
 		// Keep the SVG stable across Go and JavaScript math libraries.
-		x := fmt.Sprintf("%.6f", 360+(p.Lon*cos-(left+right)/2)*scale)
-		y := fmt.Sprintf("%.6f", 190+(-p.Lat-(top+bottom)/2)*scale)
+		x := coordinate(360 + (p.Lon*cos-(left+right)/2)*scale)
+		y := coordinate(190 + (-p.Lat-(top+bottom)/2)*scale)
 		points = append(points, x+","+y)
 		marker, err := r.render("atlas/point.html", fields{"X": x, "Y": y, "Name": p.Name.EN, "Number": i + 1})
 		if err != nil {

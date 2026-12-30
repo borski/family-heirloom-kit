@@ -95,7 +95,9 @@ func images(a archive.Archive, dir string, verify, strip bool) ([]string, error)
 }
 
 var imageURL = regexp.MustCompile(archive.ImageURLPattern)
+var dataURL = regexp.MustCompile(archive.DataURLPattern)
 var tagAttribute = regexp.MustCompile(`[\s/]([^\s"'<>/=]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]*))?`)
+var listTag = regexp.MustCompile(`^<(/?)li([\s/>])`)
 var ambiguousEntity = regexp.MustCompile(`&&[a-zA-Z][a-zA-Z0-9]*\x3b`)
 var cssEscape = regexp.MustCompile(`\\(?:[0-9a-fA-F]{1,6}(?:\r\n|[\t\r\n\f ])?|\r\n?|[\n\f]|.)`)
 
@@ -113,14 +115,12 @@ func checkCSS(a archive.Archive, text string, approved map[string]bool) error {
 		}
 		return value
 	})
-	if strings.ContainsAny(decoded, " \t\r\n\f") {
-		if _, err := withoutPixels([]byte(archive.StripURLWhitespace(decoded)), approved); err != nil {
-			return err
-		}
-	}
-	compact, err := withoutPixels([]byte(decoded), approved)
+	compact, err := withoutURLs([]byte(decoded), approved, dataURL)
 	if err != nil {
 		return err
+	}
+	if stockStyle([]byte(text)) {
+		return nil
 	}
 	return a.Check(string(compact))
 }
@@ -128,10 +128,14 @@ func checkCSS(a archive.Archive, text string, approved map[string]bool) error {
 // Only the exact stripped plate bytes are exempt from text checks. Inspect
 // every URL, including CSS, alternate attributes and entity-encoded prefixes.
 func withoutPixels(data []byte, approved map[string]bool) ([]byte, error) {
+	return withoutURLs(data, approved, imageURL)
+}
+
+func withoutURLs(data []byte, approved map[string]bool, scheme *regexp.Regexp) ([]byte, error) {
 	var compact bytes.Buffer
 	invalid := errors.New("unapproved inline image")
 	for {
-		match := imageURL.FindIndex(data)
+		match := scheme.FindIndex(data)
 		if match == nil {
 			compact.Write(data)
 			return compact.Bytes(), nil
@@ -142,7 +146,10 @@ func withoutPixels(data []byte, approved map[string]bool) ([]byte, error) {
 		if end < 0 {
 			end = len(data)
 		}
-		raw := bytes.ReplaceAll(data[:end], []byte("&#43\x3b"), []byte("+"))
+		raw := data[:end]
+		if scheme == imageURL {
+			raw = bytes.ReplaceAll(raw, []byte("&#43\x3b"), []byte("+"))
+		}
 		if !approved[string(raw)] {
 			return nil, invalid
 		}
@@ -236,9 +243,10 @@ func checkMarkup(a archive.Archive, data []byte, approved map[string]bool) error
 			visible.WriteString(node.Data)
 		case htmltoken.ElementNode:
 			switch node.Data {
-			case "p", "div", "li", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6",
-				"section", "article", "header", "footer", "nav", "aside", "main", "figure", "figcaption",
-				"blockquote", "tr", "td", "th", "dt", "dd", "br", "hr", "title", "pre", "table":
+			case "a", "abbr", "b", "bdi", "bdo", "cite", "code", "data", "del", "dfn", "em", "i", "ins",
+				"kbd", "mark", "q", "rp", "rt", "ruby", "s", "samp", "small", "span", "strong", "sub",
+				"sup", "time", "u", "var", "wbr", "tspan":
+			default:
 				block, boundary = true, true
 			}
 			if node.Data == "style" {
@@ -256,13 +264,13 @@ func checkMarkup(a archive.Archive, data []byte, approved map[string]bool) error
 				switch strings.ToLower(attr.Key) {
 				case "srcdoc":
 					return errors.New("srcdoc is not allowed")
-				case "style":
+				case "style", "fill", "stroke", "filter", "clip-path", "mask", "cursor", "marker-start", "marker-mid", "marker-end":
 					if err := checkCSS(a, attr.Val, approved); err != nil {
 						return err
 					}
-				case "src", "href", "xlink:href", "srcset", "poster", "background":
-					url := archive.StripURLWhitespace(attr.Val)
-					if imageURL.MatchString(url) && !approved[url] {
+				case "src", "href", "xlink:href", "srcset", "poster", "background", "data", "action", "formaction",
+					"imagesrcset", "cite", "ping", "longdesc", "manifest", "usemap", "codebase", "archive", "classid":
+					if dataURL.MatchString(attr.Val) && !approved[attr.Val] {
 						return errors.New("unapproved inline image")
 					}
 				}
@@ -284,8 +292,8 @@ func checkMarkup(a archive.Archive, data []byte, approved map[string]bool) error
 	// Also inspect the original markup, including comments and attributes
 	// the tree builder discards. Don't expand HTML entities in JS or CSS.
 	z := htmltoken.NewTokenizer(bytes.NewReader(data))
-	var markup strings.Builder
-	var rawText bool
+	var markup, raw strings.Builder
+	var rawText string
 	for {
 		kind := z.Next()
 		if kind == htmltoken.ErrorToken {
@@ -294,19 +302,38 @@ func checkMarkup(a archive.Archive, data []byte, approved map[string]bool) error
 			}
 			break
 		}
-		if kind == htmltoken.TextToken && rawText {
+		token := z.Raw()
+		if kind == htmltoken.TextToken && rawText != "" {
+			if rawText != "style" || !stockStyle(token) {
+				raw.Write(token)
+			}
 			continue
 		}
-		markup.Write(z.Raw())
+		// A structural list tag isn't the name Li. Preserve attributes,
+		// comments, script literals and all actual text for both scans.
+		if kind == htmltoken.StartTagToken || kind == htmltoken.EndTagToken {
+			token = listTag.ReplaceAll(token, []byte(`<${1}listitem${2}`))
+		}
+		raw.Write(token)
+		markup.Write(token)
 		switch kind {
 		case htmltoken.StartTagToken:
 			tag := z.Token()
-			rawText = tag.Data == "script" || tag.Data == "style"
+			if tag.Data == "script" || tag.Data == "style" {
+				rawText = tag.Data
+			}
 		case htmltoken.SelfClosingTagToken:
 			z.NextIsNotRawText()
 		case htmltoken.EndTagToken:
-			rawText = false
+			rawText = ""
 		}
+	}
+	compact, err := withoutPixels([]byte(raw.String()), approved)
+	if err != nil {
+		return err
+	}
+	if err := a.Check(string(compact)); err != nil {
+		return err
 	}
 	if ambiguousEntity.MatchString(markup.String()) {
 		return errors.New("ambiguous HTML entity")
@@ -334,24 +361,21 @@ func checkText(a archive.Archive, name string, data []byte) error {
 	}
 	if strings.HasSuffix(name, ".html") {
 		approved := a.ApprovedImages()
-		compact, err := withoutPixels(data, approved)
-		if err != nil {
-			return err
-		}
 		if err := checkMarkup(a, data, approved); err != nil {
 			return err
 		}
-		data = compact
-		switch name {
-		case "book.html":
-			if err := auditHTML(data, pageCount(a)); err != nil {
+		if name == "book.html" || name == "dossier.html" {
+			compact, err := withoutPixels(data, approved)
+			if err != nil {
 				return err
 			}
-		case "dossier.html":
-			if err := auditHTML(data, 4); err != nil {
-				return err
+			pages := 4
+			if name == "book.html" {
+				pages = pageCount(a)
 			}
+			return auditHTML(compact, pages)
 		}
+		return nil
 	}
 	return a.Check(string(data))
 }
@@ -375,6 +399,18 @@ var vendorDigests = func() map[string]string {
 	return digests
 }()
 
+// These are the exact concatenated styles in the stock layouts. Selectors
+// and declarations include words like "li" and "max-width".
+func stockStyle(data []byte) bool {
+	hash := fmt.Sprintf("%x", sha256.Sum256(data))
+	for key, digest := range vendorDigests {
+		if strings.HasPrefix(key, "style:") && digest == hash {
+			return true
+		}
+	}
+	return false
+}
+
 func (r renderer) bundle(a archive.Archive, name string) ([]byte, error) {
 	var js bytes.Buffer
 	for _, source := range scripts[name] {
@@ -382,14 +418,14 @@ func (r renderer) bundle(a archive.Archive, name string) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		// Only unchanged vendor code and notices are exempt. First-party
-		// scripts can be edited in the checkout before compiling the CLI.
-		if strings.HasPrefix(source, "site/vendor/") {
-			if fmt.Sprintf("%x", sha256.Sum256(data)) != vendorDigests[source] {
+		// Compare with reviewed bytes, not the editable checkout or override.
+		if fmt.Sprintf("%x", sha256.Sum256(data)) != vendorDigests[source] {
+			if strings.HasPrefix(source, "site/vendor/") {
 				return nil, fmt.Errorf("unexpected vendor digest for %s", source)
 			}
-		} else if err := a.Check(string(data)); err != nil {
-			return nil, err
+			if err := a.Check(string(data)); err != nil {
+				return nil, err
+			}
 		}
 		if strings.HasSuffix(source, ".LICENSE") {
 			fmt.Fprintf(&js, "/*\n%s*/\n", data)
@@ -744,21 +780,64 @@ func installBuild(cmd, stage, out string) error {
 	if err != nil {
 		return err
 	}
+	live, err := existing(out)
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(out, 0700); err != nil {
 		return err
 	}
 	if err := os.Chmod(out, 0700); err != nil {
 		return err
 	}
+	return installFiles(stage, out, built, live, cmd == "build")
+}
+
+// Keep originals outside the disposable stage. If recovery itself fails,
+// preserve the remaining backups and report every failure to the caller.
+func installFiles(stage, out string, built, live []string, dropPDF bool) error {
+	backup, err := os.MkdirTemp(filepath.Dir(out), ".checks-rollback-*")
+	if err != nil {
+		return err
+	}
+	var changed []string
+	rollback := func(cause error) error {
+		var recovery error
+		for _, name := range slices.Backward(changed) {
+			target := filepath.Join(out, name)
+			if slices.Contains(live, name) {
+				recovery = errors.Join(recovery, os.Rename(filepath.Join(backup, name), target))
+			} else {
+				recovery = errors.Join(recovery, os.Remove(target))
+			}
+		}
+		if recovery == nil {
+			recovery = os.RemoveAll(backup)
+		}
+		return errors.Join(cause, recovery)
+	}
+	if dropPDF && slices.Contains(live, "book.pdf") && !slices.Contains(built, "book.pdf") {
+		// Removing the stale PDF is part of the same transaction.
+		if err := os.Rename(filepath.Join(out, "book.pdf"), filepath.Join(backup, "book.pdf")); err != nil {
+			return rollback(err)
+		}
+		changed = append(changed, "book.pdf")
+	}
 	for _, name := range built {
-		if err := os.Rename(filepath.Join(stage, name), filepath.Join(out, name)); err != nil {
-			return err
+		target := filepath.Join(out, name)
+		replace := slices.Contains(live, name)
+		if replace {
+			if err := os.Rename(target, filepath.Join(backup, name)); err != nil {
+				return rollback(err)
+			}
+			changed = append(changed, name)
+		}
+		if err := os.Rename(filepath.Join(stage, name), target); err != nil {
+			return rollback(err)
+		}
+		if !replace {
+			changed = append(changed, name)
 		}
 	}
-	if cmd == "build" {
-		if err := os.Remove(filepath.Join(out, "book.pdf")); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-	}
-	return nil
+	return os.RemoveAll(backup)
 }

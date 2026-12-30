@@ -33,6 +33,19 @@ test('embedded NULs fail before redaction, including keys, aliases and withheld 
   expect(parseUniqueJSON(String.raw`"House\\u0000"`)).toBe('House\\u0000')
 })
 
+test('decoded JSON rejects controls and object replacements in keys, values and unselected editions', () => {
+  for (const code of [1, 8, 11, 12, 14, 31, 127, 128, 133, 146, 159, 0xfffc]) {
+    const c = String.fromCodePoint(code)
+    const source = { title: `Demo${c}Finch`, people: [{ id: 'a', name: `O${c}Brien`, living: true }] }
+    expect(() => validate(source)).toThrow(/Unsafe control/)
+    expect(() => parseUniqueJSON(JSON.stringify(source))).toThrow(/Unsafe control/)
+    expect(() => parseUniqueJSON(`{"editions":{"es":{"citations":["O\\u${code.toString(16).padStart(4, '0')}Brien"]}}}`))
+      .toThrow(/Unsafe control/)
+    expect(() => parseUniqueJSON(JSON.stringify({ [`na${c}me`]: 'Value' }))).toThrow(/Unsafe control/)
+  }
+  expect(() => validate({ title: 'Demo\t\r\nFinch', people: [{ id: 'a', name: 'First', living: false }] })).not.toThrow()
+})
+
 test('dense public IDs preserve full-tree references, spouses and approved subjects', () => {
   const source = { title: 'House', people: [
     { id: 'h', name: 'Hidden', living: true, parents: ['a'] },
@@ -165,6 +178,18 @@ test('short clitic names and unspaced scripts respect combining-mark boundaries'
   }
 })
 
+test('two or three clitics can precede short Hebrew and Arabic names, but cannot extend a word', () => {
+  const source = { people: [], privateTerms: ['דוד', 'דן', 'علي', 'عز'] }
+  for (const [title, prefix] of Object.entries({ ולדוד: 'ול', ומדן: 'ומ', ושלדוד: 'ושל', ولعلي: 'ول', فوبعز: 'فوب' })) {
+    expect(redact({ ...source, title }).title).toBe(prefix + '[private]')
+    expect(() => assertCleanZeroLeak(title, source)).toThrow(/Private text/)
+  }
+  for (const title of ['aלדוד', 'aולדוד', 'xولعلي', 'ושבלדוד', 'فوبلعلي', 'ולדודx']) {
+    expect(redact({ ...source, title }).title).toBe(title)
+    expect(() => assertCleanZeroLeak(title, source)).not.toThrow()
+  }
+})
+
 test('legacy named entity prefixes are decoded or rejected without treating JS conjunctions as entities', () => {
   const source = { people: [], privateTerms: ['Demo Finch', 'A&B', 'A<B', 'A>B', 'A"B'] }
   for (const text of ['Demo&nbspFinch', 'A&ampB', 'A&ltB', 'A&gtB', 'A&quotB', 'A&AMPB']) {
@@ -195,6 +220,12 @@ test('visible HTML joins inline text, skips raw-text decoding and rejects double
 
 test('block boundaries expose short protected names while inline elements stay joined', () => {
   const source = { people: [{ id: 'a', name: 'Zoe', living: true }] }
+  for (const tag of ['address', 'form', 'fieldset', 'details', 'summary', 'dialog', 'legend', 'custom-block']) {
+    expect(() => checkHTML(`Log<${tag}>Z<em>oe</em></${tag}>End`, source)).toThrow(/Private text/)
+    expect(() => checkHTML(`<${tag}>Log</${tag}>Z<em>oe</em>`, source)).toThrow(/Private text/)
+  }
+  const inline = 'a abbr b bdi bdo cite code data del dfn em i ins kbd mark q rp rt ruby s samp small span strong sub sup time u var wbr tspan'
+  for (const tag of inline.split(' ')) expect(() => checkHTML(`<p>Z<${tag}>o</${tag}>e</p>`, source)).toThrow(/Private text/)
   for (const markup of [
     '<p>Log</p><p>Z<em>oe</em></p>', 'Log<div>Z<span>oe</span></div>End',
     '<header>Log</header>Z<strong>oe</strong><footer>End</footer>',
@@ -204,6 +235,32 @@ test('block boundaries expose short protected names while inline elements stay j
     '<blockquote>Log</blockquote>Z<code>o</code><sub>e</sub><aside>End</aside>'
   ]) expect(() => checkHTML(markup, source)).toThrow(/Private text/)
   expect(() => checkHTML('<p>Log<span>Z<b>oe</b></span>End</p>', source)).not.toThrow()
+})
+
+test('all data URL media types require exact cleaned-plate approval in attributes, CSS and viewer sources', () => {
+  const plates = [{ src: 'data:image/png\x3bbase64,QUJD' }]
+  const check = html => checkHTML(html, { people: [] }, undefined, plates)
+  for (const tag of [
+    '<style/>b{background:url(data:text/plain,QUJD)}</style>',
+    '<svg><style>g{fill:url(d&#97\x3bta:application/octet-stream,QUJD)}</style></svg>',
+    '<img srcset="a.png 1x, data:\x3bbase64,QUJD 2x">',
+    '<object data="data:application/octet-stream,QUJD"></object>'
+  ]) expect(() => check(tag)).toThrow('Unapproved inline image')
+  for (const media of ['application/octet-stream\x3bbase64,', '\x3bbase64,', 'text/html,', ',', 'text/plain,']) {
+    for (const scheme of ['data:', 'DATA:\t \n', 'd&#97\x3bta&colon\x3b', 'da\tta:\f']) {
+      for (const attr of ['src', 'HREF', 'xlink:href', 'srcset', 'poster', 'background', 'style', 'data', 'imagesrcset']) {
+        expect(() => check(`<image ${attr}="${scheme}${media}QUJD">`)).toThrow('Unapproved inline image')
+      }
+    }
+    for (const scheme of ['data:', String.raw`d\61 ta\3a \20 `, String.raw`data:\000020 `, String.raw`\64\61\74\61\3a `]) {
+      const css = `background:url('${scheme}${media}QUJD')`
+      for (const tag of [`<style>b{${css}}</style>`, `<i style="${css}"></i>`]) {
+        expect(() => check(tag)).toThrow('Unapproved inline image')
+      }
+    }
+    expect(() => assertCleanZeroLeak({ src: `data:${media}QUJD` }, { people: [] })).toThrow('Unapproved inline image')
+  }
+  expect(() => check(`<p>Data: a note</p><img src="${plates[0].src}">`)).not.toThrow()
 })
 
 test('validated sex enums are not private narrative', () => {
@@ -416,6 +473,11 @@ test('JPEG removes APP and comments between decodable scans and consumes exactly
 })
 
 test('narrator and prose checks reject mixed voice, punctuation, research terms and stock phrases', () => {
+  expect(lint('She served in the US Navy.')).toEqual([])
+  expect(lint('She served in the US Navy.', 'personal')).toContain('Missing first person narrator')
+  expect(lint('The US Navy welcomed us.')).not.toBeEmpty()
+  expect(lint('The US Navy welcomed us.', 'personal')).toEqual([])
+  expect(lint('Us too.')).not.toBeEmpty()
   expect(lint('We sailed.')).not.toBeEmpty()
   expect(lint('We sailed.', 'personal')).toEqual([])
   expect(lint('They sailed.', 'personal')).not.toBeEmpty()
@@ -424,6 +486,15 @@ test('narrator and prose checks reject mixed voice, punctuation, research terms 
   expect(lint('A ship passed.')).toEqual([])
   expect(() => lint('Words', 'other')).toThrow()
   for (const voice of ['chronicle', 'personal']) checkProse(redact(demo), voice)
+})
+
+test('GEDCOM collapses repeated partner pairs in either order while retaining later children', () => {
+  const { people } = fromGedcom('0 HEAD\n1 GEDC\n2 VERS 5.5.1\n0 @A@ INDI\n1 NAME One\n1 DEAT Y\n0 @B@ INDI\n1 NAME Two\n' +
+    '0 @C@ INDI\n1 NAME Child\n0 @F1@ FAM\n1 HUSB @A@\n1 WIFE @B@\n' +
+    '0 @F2@ FAM\n1 HUSB @A@\n1 WIFE @B@\n1 CHIL @C@\n0 @F3@ FAM\n1 WIFE @B@\n1 HUSB @A@\n0 TRLR\n')
+  expect(people[0].spouses).toEqual(['i2'])
+  expect(people[1].spouses).toBeUndefined()
+  expect(people[2].parents).toEqual(['i1', 'i2'])
 })
 
 test('GEDCOM links are reciprocal, redacted and round-trip through the 5.5.1 subset', () => {
@@ -547,6 +618,6 @@ test('GEDCOM pads early years and measures names in Unicode code points', () => 
   expect(() => exportGedcom(source)).toThrow(/name/)
   for (const control of '\x1f\x7f\u0080\u0085\u009f\u2028\u2029') {
     source.people[0].name = `One${control}Two`
-    expect(() => exportGedcom(source)).toThrow('Unsafe GEDCOM name')
+    expect(() => exportGedcom(source)).toThrow(control < '\u2028' ? 'Unsafe control' : 'Unsafe GEDCOM name')
   }
 })

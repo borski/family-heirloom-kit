@@ -62,6 +62,11 @@ with the same operating system and architecture. It includes SQLite, the
 templates, the agent guides and the example family. PDF printing and optional
 interactive sign-in need a local copy of Chrome or Chromium.
 
+Project commands require Unix advisory locking. Both builders support macOS
+and Linux. The Go CLI also supports DragonFly BSD, FreeBSD, illumos, NetBSD
+and OpenBSD. Commands that need the project lock stop on unsupported systems,
+including Windows.
+
 ## Try it outside the checkout
 
 ```sh
@@ -172,6 +177,10 @@ bun run verify
 bun run verify:browser
 go test -race ./...
 ```
+
+`bun run verify` runs `bun test`, the kit's test suite. It doesn't verify
+your edition. Run `heirloom verify` in your private project to check its
+archive, evidence and existing edition files.
 
 `make test` runs both suites including the real browser and PDF checks.
 Run the Bun commands below in the checkout and the `heirloom` commands

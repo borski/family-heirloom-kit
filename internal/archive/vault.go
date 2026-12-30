@@ -79,7 +79,7 @@ func ImportVault(dir string) ([]byte, error) {
 		if err != nil {
 			return err
 		}
-		note := strings.ReplaceAll(string(data), "\r\n", "\n")
+		note := strings.ReplaceAll(strings.TrimPrefix(string(data), "\ufeff"), "\r\n", "\n")
 		match := block.FindStringSubmatch(note)
 		if match == nil {
 			return nil

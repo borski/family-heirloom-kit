@@ -15,7 +15,9 @@ var common = []struct {
 	{"stock phrase", regexp.MustCompile(`(?i)\b(tapestry|delv(e[ds]?|ing)|leverage[ds]?|testament to|quietly|rich history|stands as (?:a|an)\b|in the heart of|woven into|journey through|remarkably)\b`)},
 	{"research jargon", regexp.MustCompile(`(?i)\b(research wave|confidence score|archive metadata|GEDCOM|MCP|source packet|evidence wave|OCR|blind read|provenance chain)\b`)},
 }
-var first = regexp.MustCompile(`(?i)\b(I|me|my|mine|myself|we|us|our|ours|ourselves)\b`)
+
+// The uppercase country abbreviation isn't a narrator.
+var first = regexp.MustCompile(`\b((?i:I|me|my|mine|myself|we|our|ours|ourselves)|us|Us|uS)\b`)
 var second = regexp.MustCompile(`(?i)\b(you|your|yours|yourself|yourselves)\b`)
 
 func (p Person) Story(voice string) string {

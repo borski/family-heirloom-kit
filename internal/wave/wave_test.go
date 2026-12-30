@@ -80,6 +80,21 @@ func TestBalancedLinksAndSrcset(t *testing.T) {
 	}
 }
 
+func TestMarkdownContainerReferences(t *testing.T) {
+	paths := map[string]bool{"scan.pdf": true}
+	for _, prefix := range []string{"> ", "\t>> ", " > > ", "- ", "* ", "+\t", "1. ", "12) ", "> - > 2. "} {
+		for _, separator := range []string{" ", "\r\n" + prefix + "  "} {
+			text := "See [scan].\r\n" + prefix + "[scan]:" + separator
+			if err := links("log.md", []byte(text+"<scan.pdf>"), paths); err != nil {
+				t.Fatal("missed valid definition", text, err)
+			}
+			if links("log.md", []byte(text+"missing.pdf"), paths) == nil {
+				t.Fatal("missed container reference", text)
+			}
+		}
+	}
+}
+
 func TestManifest(t *testing.T) {
 	root := t.TempDir()
 	put := func(name, text string) {

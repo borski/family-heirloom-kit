@@ -28,6 +28,7 @@ type row struct {
 }
 
 var refs = regexp.MustCompile(`(?im)^\s*\[[^]]+\]:\s*(<[^<>\r\n]*>|\S+)|\b(src|href|srcset)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+))`)
+var containers = regexp.MustCompile(`(?m)^[ \t]*(?:(?:>|(?:[-+*]|[0-9]+[.)])[ \t])[ \t]*)+`)
 var markdown = regexp.MustCompile(`\]\(\s*`)
 var remote = regexp.MustCompile(`(?i)^(https?:|mailto:|data:)`)
 
@@ -77,7 +78,8 @@ func candidates(s string) []string {
 }
 
 func links(name string, data []byte, paths map[string]bool) error {
-	text := string(data)
+	// Unwrap nested list and quote markers, including continuation lines.
+	text := containers.ReplaceAllString(string(data), "")
 	var urls []string
 	for _, m := range markdown.FindAllStringIndex(text, -1) {
 		urls = append(urls, destination(text[m[1]:]))

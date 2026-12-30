@@ -47,7 +47,7 @@ func run(args []string, out io.Writer) error {
 	cmd, args := args[0], args[1:]
 	switch cmd {
 	case "version", "--version":
-		_, err := fmt.Fprintln(out, "heirloom v0.2.6")
+		_, err := fmt.Fprintln(out, "heirloom v0.2.7")
 		return err
 	case "dossier":
 		if len(args) == 2 && args[0] == "init" {

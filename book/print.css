@@ -142,6 +142,8 @@ body { font: 12pt/1.5 Georgia, "Liberation Serif", serif }
 .entry + .entry { border-top: var(--hairline) }
 .entry h2 { margin-bottom: .12in }
 .entry p { font-size: 14pt }
+.entry blockquote { font-size: 15pt }
+.entry blockquote { margin: .12in }
 .entry .citation { margin-top: .09in }
 .entry .citation { color: var(--muted) }
 .mat { display: flex }

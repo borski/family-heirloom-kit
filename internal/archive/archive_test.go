@@ -3,6 +3,7 @@ package archive
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -58,6 +59,21 @@ func TestRejectNULBeforeRedaction(t *testing.T) {
 	}
 	if _, err := Read([]byte(strings.Replace(data, "House", `House\\u0000`, 1))); err != nil {
 		t.Fatal("rejected literal escape text", err)
+	}
+}
+
+func TestRejectUnsafeJSONCharacters(t *testing.T) {
+	const data = `{"title":"DemoFinch","people":[{"id":"a","name":"OBrien","living":true}]}`
+	for _, c := range []rune{1, 8, 11, 12, 14, 31, 127, 128, 133, 146, 159, 0xfffc} {
+		for _, field := range []string{"DemoFinch", "OBrien", "name"} {
+			raw := strings.Replace(data, field, field[:1]+fmt.Sprintf(`\u%04x`, c)+field[1:], 1)
+			if _, err := Read([]byte(raw)); err == nil || !strings.Contains(err.Error(), "unsafe control") {
+				t.Fatalf("accepted %U in %s: %v", c, field, err)
+			}
+		}
+	}
+	if _, err := Read([]byte(strings.Replace(data, "DemoFinch", `Demo\t\r\nFinch`, 1))); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -213,6 +229,24 @@ func TestInvisibleSeparatorsAndShortNames(t *testing.T) {
 	}
 }
 
+func TestStackedClitics(t *testing.T) {
+	a, err := Read([]byte(`{"title":"Names","people":[{"id":"a","name":"Public","living":false}],
+		"privateTerms":["דוד","דן","علي","عز"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for text, prefix := range map[string]string{"ולדוד": "ול", "ומדן": "ומ", "ושלדוד": "ושל", "ولعلي": "ول", "فوبعز": "فوب"} {
+		if a.clean(text) != prefix+marker || a.Check(text) == nil {
+			t.Fatal("missed stacked clitic", text)
+		}
+	}
+	for _, text := range []string{"aלדוד", "aולדוד", "xولعلي", "ושבלדוד", "فوبلعلي", "ולדודx"} {
+		if a.clean(text) != text || a.Check(text) != nil {
+			t.Fatal("crossed a word boundary", text)
+		}
+	}
+}
+
 func TestIgnorablesSingleCharactersAndPrivateFragments(t *testing.T) {
 	a, err := Read([]byte(`{
 		"title":"Demo F\u034finch 芳的照片 42 Oak Street Old Pier",
@@ -288,6 +322,51 @@ func TestSpousesAndChapters(t *testing.T) {
 	}
 }
 
+func TestAnonymousSpousesOnlyInFullViewer(t *testing.T) {
+	a, err := Read([]byte(`{"title":"House","people":[
+		{"id":"h","name":"Hidden","living":true,"born":1981,"bio":"Secret","spouses":["a","x"]},
+		{"id":"a","name":"First","living":false,"spouses":["b","x"]},
+		{"id":"x","name":"Withheld","private":true,"living":false,"died":2002},
+		{"id":"b","name":"Second","living":false}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	full, public := a.Viewer(true), a.Viewer(false)
+	if strings.Join(full.People[0].Spouses, ",") != "p1,p4" || strings.Join(full.People[1].Spouses, ",") != "p2,p4" ||
+		len(public.People) != 2 || strings.Join(public.People[0].Spouses, ",") != "p2" ||
+		strings.Join(full.Viewer(false).People[0].Spouses, ",") != "p2" || len(a.People[0].Spouses) != 0 {
+		t.Fatal("anonymous spouse missing or exposed in the wrong projection")
+	}
+	data, err := json.Marshal(full)
+	if err != nil || a.CheckJSON(data, true) != nil || a.CheckJSON(data, false) == nil {
+		t.Fatal("invalid full viewer", err)
+	}
+	for _, term := range []string{"Hidden", "Withheld", "1981", "2002", "Secret"} {
+		if bytes.Contains(data, []byte(term)) {
+			t.Fatal("identifying data on anonymous spouse")
+		}
+	}
+	for _, bad := range []string{`"spouses":["original"]`, `"born":2001`, `"spouses":[{"name":"Original"}]`} {
+		if a.CheckJSON(bytes.Replace(data, []byte(`"spouses":["p1","p4"]`), []byte(bad), 1), true) == nil {
+			t.Fatal("accepted identifying fields on anonymous spouse", bad)
+		}
+	}
+}
+
+func TestRepeatedGEDCOMPartnerPairs(t *testing.T) {
+	const ged = "0 HEAD\n1 GEDC\n2 VERS 5.5.1\n0 @A@ INDI\n1 NAME One\n1 DEAT Y\n0 @B@ INDI\n1 NAME Two\n" +
+		"0 @C@ INDI\n1 NAME Child\n0 @F1@ FAM\n1 HUSB @A@\n1 WIFE @B@\n" +
+		"0 @F2@ FAM\n1 HUSB @A@\n1 WIFE @B@\n1 CHIL @C@\n0 @F3@ FAM\n1 WIFE @B@\n1 HUSB @A@\n0 TRLR\n"
+	raw, err := ImportGEDCOM([]byte(ged))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := Read(raw)
+	if err != nil || len(a.couples) != 1 || len(a.People[2].Parents) != 2 {
+		t.Fatal("duplicate spouses or lost child", err)
+	}
+}
+
 func TestNestedSchemaAndApprovedPlateReferences(t *testing.T) {
 	data, err := kit.Defaults.ReadFile("examples/demo-family/archive.json")
 	if err != nil {
@@ -341,6 +420,9 @@ func TestProse(t *testing.T) {
 	}{
 		{"personal", "We sailed.", true}, {"chronicle", "We sailed.", false},
 		{"personal", "They sailed.", false}, {"chronicle", "They sailed.", true},
+		{"chronicle", "She served in the US Navy.", true}, {"personal", "She served in the US Navy.", false},
+		{"chronicle", "The US Navy welcomed us.", false}, {"personal", "The US Navy welcomed us.", true},
+		{"chronicle", "Us too.", false},
 		{"personal", "I saw your book.", false}, {"chronicle", "A tapestry\u2014with OCR\x3b", false},
 	} {
 		work := Archive{People: []Person{{Bio: &Text{EN: tc.text}}}}
@@ -541,7 +623,7 @@ func TestGEDCOMRestrictedEventsAndFamilies(t *testing.T) {
 func TestVaultPreservesAliasesInLexicalOrder(t *testing.T) {
 	dir := t.TempDir()
 	for file, note := range map[string]string{
-		"Z.md": "---\nname: Person\naliases: [Blue Finch, \"Bird, Sea\", 'Old Nick']\n---\n",
+		"Z.md": "\ufeff---\r\nname: Person\r\naliases: [Blue Finch, \"Bird, Sea\", 'Old Nick']\r\n---\r\n",
 		"a.md": "---\nname: Public\nliving: false\nbio: Blue Finch and Bird, Sea met Old Nick\n---\n",
 	} {
 		if err := os.WriteFile(filepath.Join(dir, file), []byte(note), 0600); err != nil {

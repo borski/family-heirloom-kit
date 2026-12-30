@@ -82,6 +82,7 @@ export function fromGedcom(text) {
     })
   }
   const linked = new Set()
+  const partners = new Set()
   for (const family of records.values()) {
     if (family.tag !== 'FAM' || family.private) continue
     if (family.parents.length > 2) throw new Error('Review families with more than two parents before import')
@@ -90,8 +91,12 @@ export function fromGedcom(text) {
     }
     if (family.parents.length === 2) {
       const [a, b] = family.parents.map(ref => people.get(ref))
-      a.spouses ??= []
-      a.spouses.push(b.id)
+      const pair = [a.id, b.id].sort().join(',')
+      if (!partners.has(pair)) {
+        partners.add(pair)
+        a.spouses ??= []
+        a.spouses.push(b.id)
+      }
     }
     for (const ref of family.children) {
       const child = people.get(ref)

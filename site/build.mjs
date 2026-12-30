@@ -3,7 +3,7 @@ import { buildAtlas } from '../atlas/build.mjs'
 import { buildBook } from '../book/build.mjs'
 import { exportGedcom } from '../gates/gedcom.mjs'
 import { checkProse } from '../gates/prose-hygiene.mjs'
-import { checkHTML } from '../gates/redact.mjs'
+import { checkHTML, fullPeople } from '../gates/redact.mjs'
 import { css, en, escape, load, options, render, script } from '../lib/archive.mjs'
 import { stageBuild } from '../lib/output.mjs'
 
@@ -44,7 +44,7 @@ async function writeSite(config, stage) {
     checkHTML(html, source, data, archive.plates)
     return html
   }
-  const full = viewer(archive.people)
+  const full = viewer(fullPeople(source, archive.people))
   const publicIds = new Set(archive.people.filter(p => !p.living).map(p => p.id))
   archive.people = archive.people.filter(p => publicIds.has(p.id))
     .map(p => {

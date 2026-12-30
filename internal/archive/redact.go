@@ -224,9 +224,11 @@ func (a Archive) cleanPart(s string) string {
 			_, size := utf8.DecodeRuneInString(s[start:])
 			offset = start + size
 			if f.short {
-				before, size := utf8.DecodeLastRuneInString(s[:start])
-				if strings.ContainsRune(f.clitics, before) {
-					before, _ = utf8.DecodeLastRuneInString(s[:start-size])
+				left := s[:start]
+				before, size := utf8.DecodeLastRuneInString(left)
+				for n := 0; n < 3 && strings.ContainsRune(f.clitics, before); n++ {
+					left = left[:len(left)-size]
+					before, size = utf8.DecodeLastRuneInString(left)
 				}
 				after, _ := utf8.DecodeRuneInString(s[end:])
 				if word(before) || word(after) {
@@ -272,6 +274,20 @@ func (a Archive) Check(text string) error {
 }
 
 var viewerKey = regexp.MustCompile(`^(title|people|plates|places|chapters|en|es|id|name|living|sex|parents|spouses|born|died|bio|personal|quote|parentEvidence|source|subjects|role|caption|boxes|src|rect|text|body|lat|lon|note|region|day)$`)
+var viewerID = regexp.MustCompile(`^p[1-9][0-9]*$`)
+
+func anonymousLinks(value any) bool {
+	ids, ok := value.([]any)
+	if !ok {
+		return false
+	}
+	for _, id := range ids {
+		if s, ok := id.(string); !ok || !viewerID.MatchString(s) {
+			return false
+		}
+	}
+	return true
+}
 
 // ApprovedImages contains only the stripped image URLs loaded for this edition.
 func (a Archive) ApprovedImages() map[string]bool {
@@ -284,10 +300,12 @@ func (a Archive) ApprovedImages() map[string]bool {
 	return approved
 }
 
-// ImageURLPattern finds the scheme even with whitespace or other text
-// before the media type. Only complete approved URLs may skip the scan.
-const ImageURLPattern = `(?i)data[ \t\r\n\f]*:[^"'>)]*?image/`
+// Check every media type in URL contexts. Elsewhere, retain the broad
+// image check without interpreting ordinary prose like "Data: ..." as a URL.
+const DataURLPattern = `(?i)d\s*a\s*t\s*a\s*:`
+const ImageURLPattern = DataURLPattern + `[^"'>)]*?image/`
 
+var dataURL = regexp.MustCompile(DataURLPattern)
 var imageURL = regexp.MustCompile(ImageURLPattern)
 var urlWhitespace = strings.NewReplacer(" ", "", "\t", "", "\r", "", "\n", "", "\f", "")
 
@@ -318,8 +336,11 @@ func (a Archive) CheckJSON(data []byte, full bool) error {
 			}
 		case object:
 			if item["living"] == true {
-				if !full || len(item) != 5 || item["name"] != "Living" || item["sex"] != "U" ||
-					item["id"] == nil || item["parents"] == nil {
+				id, _ := item["id"].(string)
+				spouses, linked := item["spouses"]
+				if !full || item["name"] != "Living" || item["sex"] != "U" || !viewerID.MatchString(id) ||
+					!anonymousLinks(item["parents"]) || !linked && len(item) != 5 ||
+					linked && (len(item) != 6 || !anonymousLinks(spouses)) {
 					return errors.New("identifying fields on a living record")
 				}
 			}
@@ -332,8 +353,13 @@ func (a Archive) CheckJSON(data []byte, full bool) error {
 						return err
 					}
 				}
-				if src, ok := child.(string); key == "src" && ok && approved[src] {
-					continue
+				if src, ok := child.(string); key == "src" && ok {
+					if approved[src] {
+						continue
+					}
+					if dataURL.MatchString(src) {
+						return errors.New("unapproved inline image")
+					}
 				}
 				if key == "sex" && (child == "M" || child == "F" || child == "U") {
 					continue
@@ -465,6 +491,12 @@ func Read(data []byte) (Archive, error) {
 // removes the anonymous records and any references to them too.
 func (a Archive) Viewer(full bool) Archive {
 	public := map[string]bool{}
+	spouses := map[string][]string{}
+	if full {
+		for _, pair := range a.couples {
+			spouses[pair[0]] = append(spouses[pair[0]], pair[1])
+		}
+	}
 	for _, p := range a.People {
 		public[p.ID] = !p.Living
 	}
@@ -475,8 +507,13 @@ func (a Archive) Viewer(full bool) Archive {
 			continue
 		}
 		p.Personal = nil
-		if !full {
+		if full {
+			if ids, ok := spouses[p.ID]; ok {
+				p.Spouses = ids
+			}
+		} else {
 			p.Parents = slices.DeleteFunc(slices.Clone(p.Parents), func(id string) bool { return !public[id] })
+			p.Spouses = slices.DeleteFunc(slices.Clone(p.Spouses), func(id string) bool { return !public[id] })
 			if len(p.Parents) == 0 {
 				p.ParentEvidence = ""
 			}

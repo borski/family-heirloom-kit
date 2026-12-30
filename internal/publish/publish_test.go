@@ -30,6 +30,52 @@ func TestInstallBuildRemovesLatePDF(t *testing.T) {
 	}
 }
 
+func TestInstallRollbackRestoresReplacedAndRemovedFiles(t *testing.T) {
+	dir := t.TempDir()
+	stage, out := filepath.Join(dir, "stage"), filepath.Join(dir, "dist")
+	for _, path := range []string{stage, out} {
+		if err := os.Mkdir(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put := func(path, name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(path, name), []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	live := []string{"atlas.html", "book.html", "book.pdf", "viewer.js"}
+	built := []string{"atlas.html", "atlas.js", "book.html"}
+	for _, name := range live {
+		put(out, name, "old "+name)
+	}
+	for _, name := range built[:2] {
+		put(stage, name, "new")
+	}
+	// The last staged file disappeared after enumeration. Its original has
+	// already been moved to the backup when the final rename fails.
+	if err := installFiles(stage, out, built, live, true); err == nil {
+		t.Fatal("missing staged file installed")
+	}
+	for _, name := range live {
+		if got, err := os.ReadFile(filepath.Join(out, name)); err != nil || string(got) != "old "+name {
+			t.Fatal("lost live file", name, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(out, "atlas.js")); !os.IsNotExist(err) {
+		t.Fatal("new file survived rollback")
+	}
+	for _, name := range built {
+		put(stage, name, "new")
+	}
+	if err := installBuild("build", stage, out); err != nil {
+		t.Fatal(err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 2 {
+		t.Fatal("left rollback files", entries, err)
+	}
+}
+
 func TestBundleRequiresPinnedVendorsAndChecksFirstPartyScripts(t *testing.T) {
 	l, err := assets.Open(t.TempDir())
 	if err != nil {
@@ -38,32 +84,43 @@ func TestBundleRequiresPinnedVendorsAndChecksFirstPartyScripts(t *testing.T) {
 	defer l.Close()
 	r := renderer{Loader: l}
 	a, err := archive.Read([]byte(`{"title":"House","people":[{"id":"a","name":"Public","living":false}],
-		"privateTerms":["shortestPath","EXPOSE_FULL_TREE","2010","2023"]}`))
+		"privateTerms":["Mary","Mark","Max","Li","shortestPath","EXPOSE_FULL_TREE","2010","2023"]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"viewer.js", "_worker.js"} {
-		if _, err := r.bundle(a, name); err == nil || !strings.Contains(err.Error(), "private text") {
-			t.Fatal("skipped embedded first-party script", name, err)
+	for _, html := range []string{`<li>Li</li>`, `<li title="Li">Item</li>`, `<script>const text = "Li"</script>`, `<!-- Li -->`} {
+		if err := checkText(a, "atlas.html", []byte(html)); err == nil || !strings.Contains(err.Error(), "private text") {
+			t.Fatal("list tag exemption hid private text", html, err)
 		}
 	}
-	for _, name := range []string{"globe.js", "atlas.js"} {
+	for name, sources := range scripts {
 		if _, err := r.bundle(a, name); err != nil {
-			t.Fatal("rejected unmodified vendor bytes", err)
+			t.Fatal("rejected unmodified script", name, err)
 		}
-	}
-	for path := range vendorDigests {
-		if err := l.Eject(path); err != nil {
-			t.Fatal(err)
-		}
-		if err := l.WriteFile(path, []byte("changed"), 0600); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := r.bundle(a, "globe.js"); err == nil || !strings.Contains(err.Error(), "vendor digest") {
-			t.Fatal("accepted modified vendor bytes", path, err)
-		}
-		if err := l.Remove(path); err != nil {
-			t.Fatal(err)
+		for _, source := range sources {
+			want := "private text"
+			if strings.HasPrefix(source, "site/vendor/") {
+				want = "vendor digest"
+			}
+			for _, prefix := range []string{"", "templates/"} {
+				path := prefix + source
+				if err := l.Eject(path); err != nil {
+					t.Fatal(err)
+				}
+				data, err := l.Read(source)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := l.WriteFile(path, append(data, '\n'), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := r.bundle(a, name); err == nil || !strings.Contains(err.Error(), want) {
+					t.Fatal("accepted modified script", path, err)
+				}
+				if err := l.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+			}
 		}
 	}
 }
@@ -130,6 +187,19 @@ func TestVisibleBlockBoundariesAndInlineNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, tag := range []string{"address", "form", "fieldset", "details", "summary", "dialog", "legend", "custom-block"} {
+		for _, markup := range []string{"Log<" + tag + ">Z<em>oe</em></" + tag + ">End", "<" + tag + ">Log</" + tag + ">Z<em>oe</em>"} {
+			if err := checkText(a, "atlas.html", []byte(markup)); err == nil || !strings.Contains(err.Error(), "private text") {
+				t.Fatal("missing block boundary", markup, err)
+			}
+		}
+	}
+	for _, tag := range strings.Fields("a abbr b bdi bdo cite code data del dfn em i ins kbd mark q rp rt ruby s samp small span strong sub sup time u var wbr tspan") {
+		markup := "<p>Z<" + tag + ">o</" + tag + ">e</p>"
+		if err := checkText(a, "atlas.html", []byte(markup)); err == nil {
+			t.Fatal("split inline text", tag)
+		}
+	}
 	for _, markup := range []string{
 		`<p>Log</p><p>Z<em>oe</em></p>`, `Log<div>Z<span>oe</span></div>End`,
 		`<header>Log</header>Z<strong>oe</strong><footer>End</footer>`,
@@ -144,6 +214,45 @@ func TestVisibleBlockBoundariesAndInlineNames(t *testing.T) {
 	}
 	if err := checkText(a, "atlas.html", []byte(`<p>Log<span>Z<b>oe</b></span>End</p>`)); err != nil {
 		t.Fatal("treated inline markup as a word boundary", err)
+	}
+}
+
+func TestEveryDataURLRequiresApproval(t *testing.T) {
+	a := archive.Archive{Plates: []archive.Plate{{Src: "data:image/png\x3bbase64,QUJD"}}}
+	for _, tag := range []string{
+		`<style/>b{background:url(data:text/plain,QUJD)}</style>`,
+		`<svg><style>g{fill:url(d&#97;ta:application/octet-stream,QUJD)}</style></svg>`,
+		`<img srcset="a.png 1x, data:;base64,QUJD 2x">`,
+		`<object data="data:application/octet-stream,QUJD"></object>`,
+	} {
+		if err := checkText(a, "atlas.html", []byte(tag)); err == nil || !strings.Contains(err.Error(), "unapproved inline image") {
+			t.Fatal("missed data URL in alternate context", tag, err)
+		}
+	}
+	for _, media := range []string{"application/octet-stream\x3bbase64,", "\x3bbase64,", "text/html,", ",", "text/plain,"} {
+		for _, scheme := range []string{"data:", "DATA:\t \n", "d&#97\x3bta&colon\x3b", "da\tta:\f"} {
+			url := scheme + media + "QUJD"
+			for _, attr := range []string{"src", "HREF", "xlink:href", "srcset", "poster", "background", "style", "data", "imagesrcset"} {
+				tag := `<image ` + attr + `="` + url + `">`
+				if err := checkText(a, "atlas.html", []byte(tag)); err == nil || !strings.Contains(err.Error(), "unapproved inline image") {
+					t.Fatal("unapproved data URL", tag, err)
+				}
+			}
+		}
+		for _, scheme := range []string{`data:`, `d\61 ta\3a \20 `, `data:\000020 `, `\64\61\74\61\3a `} {
+			css := `background:url('` + scheme + media + `QUJD')`
+			for _, tag := range []string{`<style>b{` + css + `}</style>`, `<i style="` + css + `"></i>`} {
+				if err := checkText(a, "atlas.html", []byte(tag)); err == nil || !strings.Contains(err.Error(), "unapproved inline image") {
+					t.Fatal("unapproved CSS data URL", tag, err)
+				}
+			}
+		}
+		if a.CheckJSON([]byte(`{"src":"data:`+media+`QUJD"}`), true) == nil {
+			t.Fatal("unapproved viewer data URL")
+		}
+	}
+	if err := checkText(a, "atlas.html", []byte(`<p>Data: a note</p><img src="data:image/png;base64,QUJD">`)); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -250,6 +359,14 @@ func TestAtlasCoordinatesUseFixedDecimal(t *testing.T) {
 	if err != nil || !strings.Contains(string(doc), `data-lat="0.00001" data-lon="-0.0000000123"`) ||
 		!strings.Contains(string(doc), `0.00001, -0.0000000123`) {
 		t.Fatal("noncanonical coordinates", err)
+	}
+	if coordinate(55.4765625) != "55.476563" || coordinate(-55.4765625) != "-55.476563" {
+		t.Fatal("half tie did not round away from zero")
+	}
+	route, err := r.route([]archive.Place{{Lon: 0}, {Lon: .125}, {Lon: 160}})
+	if err != nil || !strings.Contains(string(route), `55.476563,190.000000`) ||
+		!strings.Contains(string(route), `translate(55.476563 190.000000)`) {
+		t.Fatal("inconsistent atlas coordinates", err)
 	}
 }
 

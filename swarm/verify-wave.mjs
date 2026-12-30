@@ -40,6 +40,8 @@ function* candidates(text) {
 }
 
 function* references(text) {
+  // Unwrap nested list and quote markers, including continuation lines.
+  text = text.replace(/^[ \t]*(?:(?:>|(?:[-+*]|\d+[.)])[ \t])[ \t]*)+/gm, '')
   for (const m of text.matchAll(/\]\(\s*/g)) yield destination(text.slice(m.index + m[0].length))
   const refs = /^\s*\[[^\]]+\]:\s*(<[^<>\r\n]*>|\S+)|\b(src|href|srcset)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+))/gim
   for (const match of text.matchAll(refs)) {

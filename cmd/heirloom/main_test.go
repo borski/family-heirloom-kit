@@ -72,8 +72,8 @@ func checkBinding(t *testing.T, pdf bool) {
 func TestCommandFeedback(t *testing.T) {
 	t.Chdir(t.TempDir())
 	for _, tc := range []struct{ args, message string }{
-		{"version", "heirloom v0.2.6"},
-		{"--version", "heirloom v0.2.6"},
+		{"version", "heirloom v0.2.7"},
+		{"--version", "heirloom v0.2.7"},
 		{"init family", "Initialized project in family"},
 		{"dossier init memorial", "Initialized dossier in memorial"},
 	} {
@@ -161,6 +161,46 @@ func TestPublicBookAndViewerUseDenseIDsAndAllQuotes(t *testing.T) {
 		!strings.Contains(viewer, `"id":"p1"`) || !strings.Contains(viewer, `"id":"p2"`) ||
 		strings.Contains(viewer, `"p3"`) || strings.Contains(viewer, `"p4"`) {
 		t.Fatal("missing entry quote or public ID gap")
+	}
+}
+
+func TestStockEditionWithCommonPrivateNames(t *testing.T) {
+	t.Chdir(t.TempDir())
+	put(t, "archive.json", []byte(`{"title":"House","people":[
+		{"id":"a","name":"First","living":false,"spouses":["b"]},
+		{"id":"b","name":"Mary","living":true},
+		{"id":"c","name":"Mark","living":true,"spouses":["a"]},
+		{"id":"d","name":"Max","living":true},
+		{"id":"e","name":"Li","living":true}],
+		"places":[{"name":"Pier","lat":1,"lon":2,"approved":true}]}`))
+	command(t, "build")
+	command(t, "verify")
+	if bytes.Contains(read(t, "dist/index.html"), []byte(`"spouses"`)) ||
+		!bytes.Contains(read(t, "dist/full.html"), []byte(`"spouses":["p2"]`)) ||
+		!bytes.Contains(read(t, "dist/full.html"), []byte(`"spouses":["p1"]`)) {
+		t.Fatal("anonymous spouse in the wrong edition")
+	}
+	command(t, "eject", "templates/site/viewer.css")
+	css := "templates/site/viewer.css"
+	put(t, css, append(read(t, css), '\n'))
+	if err := run([]string{"build"}, io.Discard); err == nil || !strings.Contains(err.Error(), "private text") {
+		t.Fatal("modified stylesheet skipped privacy checks", err)
+	}
+}
+
+func TestStockEntryQuotesAffectPagination(t *testing.T) {
+	t.Chdir(t.TempDir())
+	quote := strings.Repeat("Wind & water. ", 13)
+	put(t, "archive.json", []byte(`{"title":"House","people":[
+		{"id":"a","name":"First","living":false},
+		{"id":"b","name":"Second","living":false,"quote":{"en":"`+quote+`"}},
+		{"id":"c","name":"Third","living":false,"quote":"`+quote+`"}]}`))
+	command(t, "build")
+	command(t, "verify")
+	book := string(read(t, "dist/book.html"))
+	if strings.Count(book, `<article class="sheet">`) != 5 ||
+		strings.Count(book, "<blockquote>"+strings.ReplaceAll(quote, "&", "&amp\x3b")+"</blockquote>") != 2 {
+		t.Fatal("later quotes were dropped, unescaped or left out of the page count")
 	}
 }
 
