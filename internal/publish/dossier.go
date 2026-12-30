@@ -77,7 +77,8 @@ func readMemorial(data []byte, lang string) (archive.Archive, memorial, error) {
 	if err := a.Verify(); err != nil {
 		return a, m, err
 	}
-	if lang == "en" {
+	primary, _, _ := strings.Cut(lang, "-")
+	if primary == "en" {
 		a.People[0].Bio = &archive.Text{EN: m.Biography}
 		if err := a.Prose("chronicle"); err != nil {
 			return a, m, err
@@ -95,6 +96,7 @@ func rows(items [][]string) template.HTML {
 }
 
 func (r renderer) memorial(a archive.Archive, m memorial, lang string) (template.HTML, error) {
+	primary, _, _ := strings.Cut(lang, "-")
 	p := a.People[0]
 	cover, err := r.cover(p.Name, m.Title, date(p.Born)+" · "+date(p.Died), m.Summary, a.Plates[:1])
 	if err != nil {
@@ -109,7 +111,7 @@ func (r renderer) memorial(a archive.Archive, m memorial, lang string) (template
 		var note strings.Builder
 		for j, box := range plate.Boxes {
 			text := box.Text.EN
-			if lang == "es" && box.Text.ES != "" {
+			if primary == "es" && box.Text.ES != "" {
 				text = box.Text.ES
 			}
 			fmt.Fprintf(&note, "<b>%d.</b> %s ", j+1, template.HTMLEscapeString(text))

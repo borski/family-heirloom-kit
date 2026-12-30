@@ -24,7 +24,7 @@ const mode = path => statSync(file(path)).mode & 0o777
 test('the package, CLI and showcase advertise one version and document unlinked GEDCOM exports', () => {
   const read = name => readFileSync(join(root, name), 'utf8')
   const { version } = JSON.parse(read('package.json'))
-  expect(version).toBe('0.2.3')
+  expect(version).toBe('0.2.4')
   expect(read('cmd/heirloom/main.go')).toContain(`heirloom v${version}`)
   for (const page of ['index', 'attribution']) expect(read(`docs-site/${page}.html`)).toContain(`Family Heirloom Kit · ${version}`)
   expect(read('README.md')).toContain('unlinked people and separate branches')
@@ -66,6 +66,13 @@ test('archive, plates and templates must be regular files inside the project', (
   } finally {
     process.chdir(cwd)
   }
+})
+
+test('lifespan bars and rules have one base color per element', () => {
+  const css = read('site/viewer.css')
+  expect(css.match(/\.horizon rect \{[^}]+\}/g)).toEqual(['.horizon rect { fill: var(--cloth) }'])
+  expect(css.match(/\.horizon line \{[^}]+\}/g)).toEqual(['.horizon line { stroke: var(--brass) }'])
+  expect(css).toContain('.horizon:nth-child(even) rect { fill: var(--accent) }')
 })
 
 test('EXIF output creates private copies and replaces previously permissive files', () => {
@@ -184,6 +191,25 @@ test('manifest binds all waves, detects tampering, broken links, duplicates and 
   }
 })
 
+test('manifest checks quoted, unquoted and entity-encoded HTML links in UTF-8 path order', () => {
+  writeFileSync(file('a&b.pdf'), 'record')
+  writeFileSync(file('\ue000.txt'), 'first')
+  writeFileSync(file('𠮷.txt'), 'second')
+  writeFileSync(file('log.html'), `<a href=a&amp\x3bb.pdf>scan</a><img src='a&#38\x3bb.pdf'><a HREF="a&#x26\x3bb&#46\x3bpdf#page">page</a>`)
+  expect(verifyWave(dir, true).map(row => row.path)).toEqual(['a&b.pdf', 'log.html', '\ue000.txt', '𠮷.txt'])
+  for (const bad of ['<a href=missing.pdf>', '<img SRC=missing.png>', "<img src='missing.png'>",
+    '<a href="missing.pdf">', '<a href=missing&#46\x3bpdf>', '<a href=&#46\x3b&#46\x3b/a&amp\x3bb.pdf>']) {
+    writeFileSync(file('log.html'), bad)
+    expect(() => verifyWave(dir, true)).toThrow(/link/)
+  }
+})
+
+test('manifest rejects special entries instead of silently skipping them', () => {
+  writeFileSync(file('record.txt'), 'regular')
+  expect(Bun.spawnSync(['mkfifo', file('pipe')]).exitCode).toBe(0)
+  for (const write of [false, true]) expect(() => verifyWave(dir, write)).toThrow(/regular evidence file/)
+})
+
 test('manifest case collisions cannot overwrite evidence', () => {
   mkdirSync(file('wave'))
   for (const name of ['Manifest.json', 'MANIFEST.JSON', 'wave/MaNiFeSt.JsOn']) {
@@ -194,6 +220,18 @@ test('manifest case collisions cannot overwrite evidence', () => {
     }
     rmSync(file(name))
   }
+})
+
+test('GEDCOM CLI rejects invalid UTF-8 instead of importing a replacement character', () => {
+  const run = bytes => {
+    writeFileSync(file('input.ged'), Buffer.concat([Buffer.from('0 HEAD\n1 GEDC\n2 VERS 5.5.1\n0 @A@ INDI\n1 NAME '),
+      bytes, Buffer.from('\n1 DEAT Y\n0 TRLR\n')]))
+    return Bun.spawnSync([process.execPath, join(root, 'importers/from-gedcom.mjs'), file('input.ged')])
+  }
+  expect(JSON.parse(run(Buffer.from('Álvarez')).stdout).people[0].name).toBe('Álvarez')
+  const invalid = run(Buffer.from([0xff]))
+  expect(invalid.exitCode).not.toBe(0)
+  expect(invalid.stdout).toBeEmpty()
 })
 
 test('vault preserves private aliases and uses lexical filename order', () => {
@@ -306,6 +344,17 @@ test('atlas coordinates stay in fixed decimal notation', async () => {
   const html = text('site/atlas.html')
   expect(html).toContain('data-lat="0.00001" data-lon="-0.0000000123"')
   expect(html).toContain('0.00001, -0.0000000123')
+})
+
+test('scan boxes use fixed decimal coordinates without signed zero', async () => {
+  const input = file('archive.json')
+  writeFileSync(file('scan.png'), readFileSync(join(root, 'examples/demo-family/manifest.png')))
+  writeFileSync(input, `{"title":"Example","people":[{"id":"a","name":"Public","living":false}],
+    "plates":[{"file":"scan.png","caption":"Test","approved":true,
+      "boxes":[{"rect":[-0,0.00001,1.23e-8,10.5],"text":"Note"}]}]}`)
+  await build(options(['--input', input, '--out', file('site')]))
+  expect(text('site/book.html')).toContain('<rect x="0" y="0.00001" width="0.0000000123" height="10.5"')
+  expect(text('site/index.html')).toContain('"rect":[0,0.00001,1.23e-8,10.5]')
 })
 
 test('only a fresh measurement on the real body element can pass layout', () => {

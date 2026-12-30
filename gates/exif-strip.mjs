@@ -48,6 +48,10 @@ function png(bytes) {
   let offset = 8
   let rows
   let previous
+  let color
+  let depth
+  let palette = 0
+  let transparency = false
   while (offset + 12 <= bytes.length) {
     const size = bytes.readUInt32BE(offset)
     const end = offset + size + 12
@@ -57,9 +61,25 @@ function png(bytes) {
     requireValid((offset === 8) === (type === 'IHDR'))
     if (type === 'IHDR') {
       requireValid(size === 13)
-      rows = pngRows(bytes.subarray(offset + 8, end - 4))
+      const header = bytes.subarray(offset + 8, end - 4)
+      rows = pngRows(header)
+      depth = header[8]
+      color = header[9]
+    }
+    if (type === 'PLTE') {
+      requireValid(!pixels.length && !palette && !transparency && [2, 3, 6].includes(color))
+      requireValid(size >= 3 && size <= 768 && size % 3 === 0)
+      palette = size / 3
+      requireValid(color !== 3 || palette <= 2 ** depth)
+    }
+    if (type === 'tRNS') {
+      requireValid(!pixels.length && !transparency)
+      requireValid((color === 0 && size === 2) || (color === 2 && size === 6) ||
+        (color === 3 && size >= 1 && size <= palette))
+      transparency = true
     }
     if (type === 'IDAT') {
+      requireValid(color !== 3 || palette > 0)
       requireValid(!pixels.length || previous === 'IDAT')
       pixels.push(bytes.subarray(offset + 8, end - 4))
     }
@@ -82,7 +102,7 @@ function png(bytes) {
 function jpeg(bytes) {
   const parts = [bytes.subarray(0, 2)]
   let offset = 2
-  let sawFrame = false
+  let components = 0
   let sawScan = false
   while (offset < bytes.length) {
     requireValid(bytes[offset] === 255)
@@ -90,7 +110,7 @@ function jpeg(bytes) {
     const marker = bytes[offset++]
     const start = offset - 2
     if (marker === 0xd9) {
-      requireValid(sawFrame && sawScan)
+      requireValid(components && sawScan)
       parts.push(bytes.subarray(start, offset))
       return Buffer.concat(parts)
     }
@@ -102,12 +122,13 @@ function jpeg(bytes) {
     if (marker === 0xfe || (marker >= 0xe0 && marker <= 0xef)) continue
     requireValid([0xc0, 0xc1, 0xc2, 0xc4, 0xda, 0xdb, 0xdd].includes(marker))
     if (marker <= 0xc2) {
-      requireValid(!sawFrame && size >= 11 && size === 8 + 3 * bytes[start + 9])
+      requireValid(!components && size >= 11 && size === 8 + 3 * bytes[start + 9])
       dimensions(bytes.readUInt16BE(start + 7), bytes.readUInt16BE(start + 5))
-      sawFrame = true
+      components = bytes[start + 9]
     }
     if (marker === 0xda) {
-      requireValid(sawFrame)
+      const count = bytes[start + 4]
+      requireValid(size >= 6 && count >= 1 && count <= Math.min(4, components) && size === 6 + 2 * count)
       sawScan = true
       while (offset < bytes.length) {
         if (bytes[offset] !== 255) {

@@ -1,29 +1,31 @@
 import { createHash } from 'node:crypto'
 import { chmodSync, lstatSync, readFileSync, readdirSync } from 'node:fs'
 import { posix, join } from 'node:path'
+import { decodeEntities } from '../gates/redact.mjs'
 import { writePrivate } from '../lib/output.mjs'
 
 function* files(root, prefix = '') {
   for (const entry of readdirSync(join(root, prefix), { withFileTypes: true })) {
     const path = posix.join(prefix, entry.name)
     if (entry.isSymbolicLink()) throw new Error(`Unexpected symlink: ${path}`)
+    if (!entry.isDirectory() && !entry.isFile()) throw new Error(`Expected a regular evidence file: ${path}`)
     if (entry.isFile() && entry.name.toLowerCase() === 'manifest.json' && entry.name !== 'manifest.json') {
       throw new Error('Evidence filename conflicts with manifest.json')
     }
     if (entry.isDirectory()) yield* files(root, path)
-    else if (entry.isFile() && path !== 'manifest.json') yield path
+    else if (path !== 'manifest.json') yield path
   }
 }
 
 function checkLinks(path, text, paths) {
-  const refs = /\]\(\s*(?:<([^>]+)>|([^\s)]+))|\b(?:src|href)\s*=\s*["']([^"']+)["']|^\s*\[[^\]]+\]:\s*(\S+)/gim
+  const refs = /\]\(\s*(?:<([^>]+)>|([^\s)]+))|^\s*\[[^\]]+\]:\s*(\S+)|\b(?:src|href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+))/gim
   for (const match of text.matchAll(refs)) {
-    const ref = match.slice(1).find(Boolean)
+    const ref = match[1] ?? match[2] ?? match[3] ?? decodeEntities(match[4] ?? match[5] ?? match[6]).trim()
     if (/^(?:https?:|mailto:|data:)/i.test(ref)) continue
     const relative = decodeURIComponent(ref.split(/[?#]/)[0])
     if (!relative) continue
     const target = posix.join(posix.dirname(path), relative)
-    if (/^(?:\/|[a-z]+:)/i.test(relative) || relative.includes('\\') || !paths.has(target)) {
+    if (relative.startsWith('/') || /[\\:]/.test(relative) || !paths.has(target)) {
       throw new Error(`Bad evidence link in ${path}: ${relative}`)
     }
   }
@@ -31,7 +33,7 @@ function checkLinks(path, text, paths) {
 
 export function verifyWave(root, write = false) {
   if (!lstatSync(root).isDirectory()) throw new Error('Use a private evidence directory, not a link')
-  const paths = new Set([...files(root)].sort())
+  const paths = new Set([...files(root)].sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b))))
   if (!paths.size) throw new Error('Empty evidence directory')
   const hashes = new Map()
   const rows = []
@@ -44,7 +46,7 @@ export function verifyWave(root, write = false) {
     rows.push({ path, sha256, bytes: bytes.length })
   }
   const manifest = join(root, 'manifest.json')
-  const content = JSON.stringify(rows, null, 2) + '\n'
+  const content = JSON.stringify(rows, null, 2).replaceAll('\u2028', '\\u2028').replaceAll('\u2029', '\\u2029') + '\n'
   if (write) {
     chmodSync(root, 0o700)
     writePrivate(manifest, content)

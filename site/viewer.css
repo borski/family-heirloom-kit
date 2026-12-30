@@ -29,8 +29,9 @@
 .horizon { gap: .8rem }
 .horizon { margin-block: .5rem }
 .horizon svg { width: 100% }
-.horizon rect { fill: var(--accent) }
-.horizon line { stroke: var(--ink) }
+.horizon rect { fill: var(--cloth) }
+.horizon:nth-child(even) rect { fill: var(--accent) }
+.horizon line { stroke: var(--brass) }
 .reader { position: relative }
 .reader img { width: 100% }
 .reader button { position: absolute }
@@ -66,9 +67,6 @@
 #gallery { margin-top: 1.5rem }
 #gallery figure { margin: 0 }
 #gallery { align-items: start }
-.horizon rect { fill: var(--cloth) }
-.horizon:nth-child(even) rect { fill: var(--accent) }
-.horizon line { stroke: var(--brass) }
 .masthead, .masthead * { box-sizing: border-box }
 body { padding: 0 }
 body { max-width: none }

@@ -1,16 +1,9 @@
 import { join } from 'node:path'
-import { css, en, escape, load, options, render, script } from '../lib/archive.mjs'
+import { css, decimal, en, escape, load, options, render, script } from '../lib/archive.mjs'
 import { stageBuild } from '../lib/output.mjs'
 import { checkHTML } from '../gates/redact.mjs'
 
 const street = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer'
-
-// Coordinates are bounded by 180. Only small fractions use exponent notation.
-function decimal(value) {
-  const [digits, exponent] = String(Math.abs(value)).split('e-')
-  if (!exponent) return String(value)
-  return (value < 0 ? '-' : '') + '0.' + '0'.repeat(Number(exponent) - 1) + digits.replace('.', '')
-}
 
 function tile({ lat, lon }) {
   const zoom = 13

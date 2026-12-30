@@ -99,7 +99,7 @@ func publicSubjects(item object, eligible map[string]bool) bool {
 
 func normalize(text string) string {
 	return norm.NFKC.String(strings.Map(func(r rune) rune {
-		if unicode.Is(unicode.Cf, r) {
+		if unicode.In(r, unicode.Cf, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector) {
 			return -1
 		}
 		return r
@@ -113,7 +113,9 @@ func filters(source object, eligible map[string]bool) ([]filter, error) {
 		switch v := value.(type) {
 		case string:
 			if private {
-				terms[strings.TrimSpace(normalize(v))] = true
+				for part := range strings.SplitSeq(normalize(v), marker) {
+					terms[strings.TrimSpace(part)] = true
+				}
 			}
 		case []any:
 			for _, item := range v {
@@ -159,7 +161,7 @@ func filters(source object, eligible map[string]bool) ([]filter, error) {
 			return nil, invalid
 		}
 		n := utf8.RuneCountInString(term)
-		short := n <= 3 && (n < 2 || !unspaced.MatchString(term))
+		short := n <= 3 && !unspaced.MatchString(term)
 		var clitics string
 		if short && n >= 2 {
 			switch {
@@ -408,7 +410,7 @@ func Read(data []byte) (Archive, error) {
 			}
 			b := Box{Text: *a.text(box["text"])}
 			for i, n := range list(box["rect"]) {
-				b.Rect[i] = n.(float64)
+				b.Rect[i] = n.(float64) + 0 // JSON.stringify emits 0 for negative zero.
 			}
 			plate.Boxes = append(plate.Boxes, b)
 		}
@@ -429,7 +431,7 @@ func Read(data []byte) (Archive, error) {
 		item := value.(object)
 		if approved(item) {
 			a.Places = append(a.Places, Place{
-				Name: *a.text(item["name"]), Lat: item["lat"].(float64), Lon: item["lon"].(float64),
+				Name: *a.text(item["name"]), Lat: item["lat"].(float64) + 0, Lon: item["lon"].(float64) + 0,
 				Note: a.text(item["note"]), Region: a.clean(item["region"]), Day: year(item["day"]),
 			})
 		}

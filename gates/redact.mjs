@@ -3,7 +3,7 @@ const hidden = person => person.living !== false || person.private === true
 const contact = /^(?:email|phone|address|birthDate|dob|location|contact|notes|privateTerms)$/i
 const viewerKey = /^(?:title|people|plates|places|chapters|en|es|id|name|living|sex|parents|spouses|born|died|bio|personal|quote|parentEvidence|source|subjects|role|caption|boxes|src|rect|text|body|lat|lon|note|region|day)$/
 const unspaced = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}\p{Script=Tibetan}]/u
-const normalize = value => value.replace(/\p{Cf}/gu, '').normalize('NFKC')
+const normalize = value => value.replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, '').normalize('NFKC')
 const marker = '[private]'
 const eligibleIds = source => new Set(source.people.filter(person => !hidden(person)).map(person => person.id))
 const publicSubjects = (item, eligible) => (item.subjects ?? []).every(id => eligible.has(id))
@@ -18,7 +18,9 @@ function forbidden(source) {
   const terms = new Set()
   const eligible = eligibleIds(source)
   function visit(value, personal = false) {
-    if (personal && typeof value === 'string') terms.add(value)
+    if (personal && typeof value === 'string') {
+      for (const part of normalize(value).split(marker)) terms.add(part.replace(/^[\s\u0085]+|[\s\u0085]+$/g, ''))
+    }
     if (!value || typeof value !== 'object') return
     const restricted = personal || value.private === true || value.living === true || !publicSubjects(value, eligible)
     for (const [key, item] of Object.entries(value)) {
@@ -35,10 +37,10 @@ function forbidden(source) {
       if (year && !publicYears.has(year)) terms.add(String(year))
     }
   }
-  return [...terms].map(term => normalize(term).replace(/^[\s\u0085]+|[\s\u0085]+$/g, '')).filter(term => term && term !== 'Living').map(term => {
+  return [...terms].filter(term => term && term !== 'Living').map(term => {
     if (Buffer.byteLength(term) > 16 * 1024) throw new Error('Private term too long, shorten it before publication')
     const size = [...term].length
-    const short = size <= 3 && (size < 2 || !unspaced.test(term))
+    const short = size <= 3 && !unspaced.test(term)
     const pattern = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/[\s\u0085]+/g, '[\\s\\u0085]*')
     const letter = '[\\p{L}\\p{N}\\p{M}]'
     let left = `(?<!${letter})`
@@ -94,17 +96,20 @@ export function assertCleanZeroLeak(output, source, approved = new Set()) {
 
 // Legacy HTML references can consume a prefix without a semicolon, even
 // immediately before another letter. Reject unsupported ones rather than
-// scanning the wrong visible text. A JavaScript && isn't a reference.
-const entities = { amp: '&', AMP: '&', lt: '<', LT: '<', gt: '>', GT: '>', quot: '"', QUOT: '"', apos: "'", nbsp: ' ' }
+// scanning the wrong visible text.
+const entities = {
+  amp: '&', AMP: '&', lt: '<', LT: '<', gt: '>', GT: '>', quot: '"', QUOT: '"', apos: "'", nbsp: '\u00a0',
+  Tab: '\t', NewLine: '\n', colon: ':', period: '.', sol: '/', num: '#', quest: '?', percnt: '%', equals: '='
+}
 const legacy = `AElig AMP Aacute Acirc Agrave Aring Atilde Auml COPY Ccedil ETH Eacute Ecirc Egrave Euml GT Iacute
   Icirc Igrave Iuml LT Ntilde Oacute Ocirc Ograve Oslash Otilde Ouml QUOT REG THORN Uacute Ucirc Ugrave Uuml Yacute
   aacute acirc acute aelig agrave amp aring atilde auml brvbar ccedil cedil cent copy curren deg divide eacute ecirc
   egrave eth euml frac12 frac14 frac34 gt iacute icirc iexcl igrave iquest iuml laquo lt macr micro middot nbsp not
   ntilde oacute ocirc ograve ordf ordm oslash otilde ouml para plusmn pound quot raquo reg sect shy sup1 sup2 sup3
   szlig thorn times uacute ucirc ugrave uml uuml yacute yen yuml`.split(/\s+/).join('|')
-const reference = new RegExp(`&(#(?:[xX][\\da-fA-F]+|\\d+)\\x3b?|(?<!&&)(?:[a-zA-Z][a-zA-Z0-9]*\\x3b|${legacy}))`, 'g')
+const reference = new RegExp(`&(#(?:[xX][\\da-fA-F]+|\\d+)\\x3b?|[a-zA-Z][a-zA-Z0-9]*\\x3b|${legacy})`, 'g')
 
-function decodeEntities(text) {
+export function decodeEntities(text) {
   return text.replace(reference, (_, ref) => {
     const key = ref.replace(/\x3b$/, '')
     if (key[0] === '#') return String.fromCodePoint(Number(key.slice(1).replace(/^x/i, '0x')))
@@ -122,7 +127,7 @@ function viewerIsland(html, expected, source, approved) {
     element(tag) {
       const attributes = [...tag.attributes]
       const ids = attributes.filter(([key]) => key === 'id')
-      if (!ids.some(([, value]) => decodeEntities(value).toLowerCase() === 'archive')) return
+      if (!ids.some(([, value]) => decodeEntities(value) === 'archive')) return
       const types = attributes.filter(([key]) => key === 'type')
       if (found || tag.tagName !== 'script' || tag.selfClosing || tag.hasAttribute('src') ||
         ids.length !== 1 || types.length !== 1 || decodeEntities(types[0][1]).toLowerCase() !== 'application/json') throw invalid
@@ -140,24 +145,50 @@ function viewerIsland(html, expected, source, approved) {
   return rest
 }
 
-export function checkHTML(html, source, expected, plates = []) {
-  const approved = new Set(plates.map(p => p.src).filter(Boolean))
-  if (expected !== undefined) html = viewerIsland(html, expected, source, approved)
-  const surrounding = text => {
-    if (/data:image\//i.test(decodeEntities(text))) throw new Error('Unapproved inline image')
-    return text
-  }
+function withoutPixels(html, approved) {
   let text = ''
   let offset = 0
   for (const match of html.matchAll(/data:image\/[^"'<>`)]*/gi)) {
     const url = match[0].replaceAll('&#43\x3b', '+')
     if (!approved.has(url)) throw new Error('Unapproved inline image')
-    text += surrounding(html.slice(offset, match.index)) + url.slice(0, url.indexOf(',') + 1)
+    text += html.slice(offset, match.index) + url.slice(0, url.indexOf(',') + 1)
     offset = match.index + match[0].length
   }
-  text += surrounding(html.slice(offset))
-  assertCleanZeroLeak(text, source)
-  assertCleanZeroLeak(decodeEntities(text), source)
+  return text + html.slice(offset)
+}
+
+export function checkHTML(html, source, expected, plates = []) {
+  const approved = new Set(plates.map(p => p.src).filter(Boolean))
+  if (expected !== undefined) html = viewerIsland(html, expected, source, approved)
+  assertCleanZeroLeak(withoutPixels(html, approved), source)
+  let rawText = false
+  let pending = ''
+  let visible = ''
+  const markup = new HTMLRewriter().on('*', {
+    element(tag) {
+      for (const [key, value] of tag.attributes) {
+        if (!['src', 'href', 'xlink:href'].includes(key)) continue
+        const url = decodeEntities(value).replace(/[\t\r\n]/g, '')
+        if (/data:image\//i.test(url) && !approved.has(url)) throw new Error('Unapproved inline image')
+      }
+      if (tag.tagName === 'script' || tag.tagName === 'style') {
+        rawText = true
+        tag.onEndTag(() => { rawText = false })
+        tag.setInnerContent('')
+      }
+    }
+  }).onDocument({
+    text(chunk) {
+      if (rawText) return
+      pending += chunk.text
+      if (chunk.lastInTextNode) {
+        visible += decodeEntities(pending)
+        pending = ''
+      }
+    }
+  }).transform(html)
+  assertCleanZeroLeak(withoutPixels(decodeEntities(markup), approved), source)
+  assertCleanZeroLeak(visible, source)
 }
 
 export function redact(source) {

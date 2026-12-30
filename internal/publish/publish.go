@@ -96,6 +96,8 @@ func images(a archive.Archive, dir string, verify, strip bool) ([]string, error)
 var pageTheme = regexp.MustCompile(`<html\b[^>]*\bdata-theme="([^"]+)"`)
 var imageURL = regexp.MustCompile(`(?i)data:image/`)
 var tagAttribute = regexp.MustCompile(`[\s/]([^\s"'<>/=]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]*))?`)
+var urlControls = strings.NewReplacer("\t", "", "\r", "", "\n", "")
+var ambiguousEntity = regexp.MustCompile(`&&[a-zA-Z][a-zA-Z0-9]*\x3b`)
 
 // Only the exact stripped plate bytes are exempt from text checks. Inspect
 // every URL, including CSS, alternate attributes and entity-encoded prefixes.
@@ -107,7 +109,7 @@ func withoutPixels(data []byte, approved map[string]bool) ([]byte, error) {
 		if start < 0 {
 			start = len(data)
 		}
-		if imageURL.MatchString(html.UnescapeString(string(data[:start]))) {
+		if imageURL.Match(data[:start]) {
 			return nil, invalid
 		}
 		compact.Write(data[:start])
@@ -163,7 +165,7 @@ func viewerIsland(data []byte) (payload, rest []byte, err error) {
 			for _, attr := range t.Attr {
 				switch attr.Key {
 				case "id":
-					found = found || strings.EqualFold(attr.Val, "archive")
+					found = found || attr.Val == "archive"
 				case "type":
 					jsonType = strings.EqualFold(attr.Val, "application/json")
 				case "src":
@@ -184,6 +186,56 @@ func viewerIsland(data []byte) (payload, rest []byte, err error) {
 	}
 }
 
+// Decode markup only outside raw-text elements. Keep their attributes, and
+// join text nodes so inline markup can't interrupt a private name.
+func checkMarkup(a archive.Archive, data []byte, approved map[string]bool) error {
+	z := htmltoken.NewTokenizer(bytes.NewReader(data))
+	var markup, visible strings.Builder
+	var rawText bool
+	for {
+		kind := z.Next()
+		if kind == htmltoken.ErrorToken {
+			if z.Err() != io.EOF {
+				return z.Err()
+			}
+			break
+		}
+		if kind == htmltoken.TextToken && rawText {
+			continue
+		}
+		markup.Write(z.Raw())
+		switch kind {
+		case htmltoken.StartTagToken, htmltoken.SelfClosingTagToken:
+			tag := z.Token()
+			rawText = tag.Data == "script" || tag.Data == "style"
+			for _, attr := range tag.Attr {
+				switch attr.Key {
+				case "src", "href", "xlink:href":
+					url := urlControls.Replace(attr.Val)
+					if imageURL.MatchString(url) && !approved[url] {
+						return errors.New("unapproved inline image")
+					}
+				}
+			}
+		case htmltoken.EndTagToken:
+			rawText = false
+		case htmltoken.TextToken:
+			visible.Write(z.Text())
+		}
+	}
+	if ambiguousEntity.MatchString(markup.String()) {
+		return errors.New("ambiguous HTML entity")
+	}
+	decoded, err := withoutPixels([]byte(html.UnescapeString(markup.String())), approved)
+	if err != nil {
+		return err
+	}
+	if err := a.Check(string(decoded)); err != nil {
+		return err
+	}
+	return a.Check(visible.String())
+}
+
 func checkText(a archive.Archive, name string, data []byte) error {
 	if name == "index.html" || name == "full.html" {
 		payload, rest, err := viewerIsland(data)
@@ -196,8 +248,12 @@ func checkText(a archive.Archive, name string, data []byte) error {
 		data = rest
 	}
 	if strings.HasSuffix(name, ".html") {
-		compact, err := withoutPixels(data, a.ApprovedImages())
+		approved := a.ApprovedImages()
+		compact, err := withoutPixels(data, approved)
 		if err != nil {
+			return err
+		}
+		if err := checkMarkup(a, data, approved); err != nil {
 			return err
 		}
 		data = compact
@@ -210,9 +266,6 @@ func checkText(a archive.Archive, name string, data []byte) error {
 			if err := auditHTML(data, 4); err != nil {
 				return err
 			}
-		}
-		if err := a.Check(html.UnescapeString(string(data))); err != nil {
-			return err
 		}
 	}
 	return a.Check(string(data))

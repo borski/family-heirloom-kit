@@ -47,7 +47,7 @@ func run(args []string, out io.Writer) error {
 	cmd, args := args[0], args[1:]
 	switch cmd {
 	case "version", "--version":
-		_, err := fmt.Fprintln(out, "heirloom v0.2.3")
+		_, err := fmt.Fprintln(out, "heirloom v0.2.4")
 		return err
 	case "dossier":
 		if len(args) == 2 && args[0] == "init" {
@@ -127,6 +127,7 @@ func run(args []string, out io.Writer) error {
 		return importArchive(args[0], args[1])
 	case "verify", "build", "book", "atlas":
 		opts := publish.Options{Dir: ".", Theme: "classic-folio"}
+		dirSet := false
 		flags := flag.NewFlagSet(cmd, flag.ContinueOnError)
 		flags.SetOutput(out)
 		flags.StringVar(&opts.Voice, "voice", "chronicle", "chronicle or personal")
@@ -134,7 +135,7 @@ func run(args []string, out io.Writer) error {
 			flags.BoolVar(&opts.Strip, "strip", false, "remove metadata from approved plate copies in place")
 			flags.BoolVar(&opts.Write, "write", false, "replace the reviewed case manifest")
 			if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-				opts.Dir, args = args[0], args[1:]
+				opts.Dir, args, dirSet = args[0], args[1:], true
 			}
 		} else {
 			flags.StringVar(&opts.Theme, "theme", opts.Theme, "classic-folio, vilna-press or nordic-clay")
@@ -145,7 +146,7 @@ func run(args []string, out io.Writer) error {
 			}
 			return err
 		}
-		if cmd == "verify" && flags.NArg() == 1 && opts.Dir == "." {
+		if cmd == "verify" && flags.NArg() == 1 && !dirSet {
 			opts.Dir = flags.Arg(0)
 		} else if flags.NArg() != 0 {
 			return errors.New(usage)

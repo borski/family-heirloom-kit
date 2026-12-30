@@ -128,6 +128,20 @@ function exercise() {
   }
 }
 
+function exerciseIntake() {
+  const $ = selector => document.querySelector(selector)
+  const form = $('#intake')
+  $('footer details').open = true
+  $('#intake textarea').value = 'A draft <story> & notes'
+  $('#intake input[type=checkbox]').checked = true
+  for (const label of ['Colaborar', 'Contribute']) {
+    $('#language').click()
+    if ($('#intake') !== form || !$('footer details').open || $('footer summary').textContent !== label ||
+      $('#intake textarea').value !== 'A draft <story> & notes' || !$('#intake input[type=checkbox]').checked) return
+  }
+  document.body.dataset.result = 'pass'
+}
+
 const dir = mkdtempSync(join(root, '.checks-browser-'))
 try {
   await build(options(['--out', dir, '--theme', 'nordic-clay', '--voice', 'personal', '--pdf']))
@@ -156,6 +170,13 @@ try {
   writeFileSync(path, mono)
   const dom = chrome(['--disable-webgl', '--dump-dom', pathToFileURL(path).href])
   if (!dom.includes('id="person"') || dom.includes('id="language"')) throw new Error('Monolingual viewer')
+  // Simulate the private HTTPS gate in the disposable copy only. Never submit.
+  const viewer = join(dir, 'viewer.js')
+  writeFileSync(viewer, readFileSync(viewer, 'utf8').replace("location.protocol === 'https:'", "location.protocol === 'file:'"))
+  writeFileSync(path, mono.replace(/"untranslated":/g, '"es":')
+    .replace('</body>', `<script>window.addEventListener('load', ${exerciseIntake})</script></body>`))
+  const intake = chrome(['--disable-webgl', '--dump-dom', pathToFileURL(path).href])
+  if (!intake.includes('<body data-result="pass"')) throw new Error('Language toggle lost intake state')
   console.log('Globe, fallback, viewer, atlas, modes, measured layout and Letter PDF passed')
 } finally {
   rmSync(dir, { recursive: true, force: true })

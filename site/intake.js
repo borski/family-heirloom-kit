@@ -1,11 +1,20 @@
 // Only private site bundles include this form. The public showcase never
 // receives intake code, an upload endpoint or the authenticated Worker.
-function mountIntake(footer, tr) {
-  footer.insertAdjacentHTML('beforeend', `<details><summary>${tr('Contribute', 'Colaborar')}</summary>
-    <form id="intake"><p><label>${tr('Photo', 'Foto')} (PNG, JPEG, 5 MiB) <input type="file" accept="image/jpeg,image/png"></label></p>
-    <p><label>${tr('Or a story', 'O una historia')} <textarea maxlength="16000"></textarea></label></p>
-    <p><label><input type="checkbox" required> ${tr('I own this and consent to private review, including any photo metadata.', 'Es mío y acepto la revisión privada, incluidos los metadatos.')}</label></p>
-    <button>${tr('Send for review', 'Enviar a revisión')}</button> <output aria-live="polite"></output></form></details>`)
+function mountIntake(footer, tr, previous) {
+  // Move the live form, not a copy of the draft, file selection or consent.
+  if (previous) footer.append(previous)
+  else footer.insertAdjacentHTML('beforeend', `<details><summary></summary>
+    <form id="intake"><p><label><span data-photo></span> (PNG, JPEG, 5 MiB) <input type="file" accept="image/jpeg,image/png"></label></p>
+    <p><label><span data-story></span> <textarea maxlength="16000"></textarea></label></p>
+    <p><label><input type="checkbox" required> <span data-consent></span></label></p>
+    <button></button> <output aria-live="polite"></output></form></details>`)
+  footer.querySelector('summary').textContent = tr('Contribute', 'Colaborar')
+  footer.querySelector('[data-photo]').textContent = tr('Photo', 'Foto')
+  footer.querySelector('[data-story]').textContent = tr('Or a story', 'O una historia')
+  footer.querySelector('[data-consent]').textContent = tr('I own this and consent to private review, including any photo metadata.',
+    'Es mío y acepto la revisión privada, incluidos los metadatos.')
+  footer.querySelector('#intake button').textContent = tr('Send for review', 'Enviar a revisión')
+  if (previous) return
   const form = footer.querySelector('#intake')
   form.onsubmit = async event => {
     event.preventDefault()

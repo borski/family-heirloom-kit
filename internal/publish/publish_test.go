@@ -15,7 +15,7 @@ func TestViewerIslandPreservesAttributesAndRejectsDuplicateIDs(t *testing.T) {
 		t.Fatal(err)
 	}
 	const island = `<script type="application/json" id="archive">{}</script>`
-	for _, id := range []string{`id="archive"`, `Id='ArCHive'`, `ID=archive`} {
+	for _, id := range []string{`id="archive"`, `Id='archive'`, `ID=archive`} {
 		good := strings.Replace(island, `id="archive"`, id, 1)
 		if err := checkText(a, "index.html", []byte(good)); err != nil {
 			t.Fatal(id, err)
@@ -32,10 +32,32 @@ func TestViewerIslandPreservesAttributesAndRejectsDuplicateIDs(t *testing.T) {
 			}
 		}
 	}
-	for _, bad := range []string{`<!--` + island + `-->`, `<p id="arch&#105;ve"></p>` + island, strings.TrimSuffix(island, "</script>")} {
+	for _, bad := range []string{`<!--` + island + `-->`, `<p id="arch&#105;ve"></p>` + island, strings.TrimSuffix(island, "</script>"),
+		strings.Replace(island, "archive", "ArCHive", 1)} {
 		if err := checkText(a, "index.html", []byte(bad)); err == nil {
 			t.Fatal("invalid viewer passed", bad)
 		}
+	}
+}
+
+func TestVisibleHTMLPrivacy(t *testing.T) {
+	a, err := archive.Read([]byte(`{"title":"Test","people":[{"id":"a","name":"Demo Finch","living":true}],"privateTerms":["Eva Álvarez"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{
+		`<p>Demo <em>Finch</em></p>`, `<p>De<!-- note -->mo <i title=">">F&#105;nch</i></p>`,
+		`<p>Eva <b>&Aacute;</b>lvarez</p>`, `<p>Demo<style>i{color:red}</style> Finch</p>`,
+		`<p>Eva &&Aacute;lvarez</p>`, `<p>Eva &&Dop;emo Finch</p>`, `<p>Eva &&Dopf;emo Finch</p>`,
+		`<style title="Demo&#32;Finch"></style>`, `<script>const name = "Demo Finch"</script>`,
+	} {
+		if err := checkText(a, "atlas.html", []byte(bad)); err == nil {
+			t.Fatal("missed private HTML", bad)
+		}
+	}
+	const safe = `<script>if (ok &&notReady) run()</script><style>/* Eva &&Aacute;lvarez */</style>`
+	if err := checkText(a, "atlas.html", []byte(safe)); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -58,6 +80,14 @@ func TestInlineImagesMustComeFromApprovedPlates(t *testing.T) {
 	} {
 		if err := checkText(a, "atlas.html", []byte(text)); err == nil {
 			t.Fatal("unreviewed image or caption passed", text)
+		}
+	}
+	for _, attr := range []string{"src", "HREF", "xlink:href"} {
+		for _, sep := range []string{"\t", "\r", "\n", "&#9\x3b", "&Tab\x3b", "&NewLine\x3b"} {
+			tag := `<image ` + attr + `="data:` + sep + `image/png` + "\x3bbase64,YQ==\">"
+			if err := checkText(a, "atlas.html", []byte(tag)); err == nil || !strings.Contains(err.Error(), "unapproved inline image") {
+				t.Fatalf("missed URL control %q in %s: %v", sep, attr, err)
+			}
 		}
 	}
 	const viewer = `<script id=archive type="application/json">{"src":"` + url
@@ -98,5 +128,28 @@ func TestAtlasCoordinatesUseFixedDecimal(t *testing.T) {
 	if err != nil || !strings.Contains(string(doc), `data-lat="0.00001" data-lon="-0.0000000123"`) ||
 		!strings.Contains(string(doc), `0.00001, -0.0000000123`) {
 		t.Fatal("noncanonical coordinates", err)
+	}
+}
+
+func TestScanBoxesUseFixedDecimal(t *testing.T) {
+	a, err := archive.Read([]byte(`{"title":"Example","people":[{"id":"a","name":"Public","living":false}],
+		"plates":[{"file":"scan.png","caption":"Test","approved":true,
+			"boxes":[{"rect":[-0,0.00001,1.23e-8,10.5],"text":"Note"}]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := assets.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	r := renderer{Loader: l, theme: "classic-folio", templates: map[string]*template.Template{}}
+	mat, err := r.mat(a.Plates[0])
+	if err != nil || !strings.Contains(string(mat), `<rect x="0" y="0.00001" width="0.0000000123" height="10.5"`) {
+		t.Fatal("noncanonical scan box", err)
+	}
+	view, err := r.viewer(a, false)
+	if err != nil || !strings.Contains(string(view), `"rect":[0,0.00001,1.23e-8,10.5]`) {
+		t.Fatal("noncanonical viewer coordinates", err)
 	}
 }

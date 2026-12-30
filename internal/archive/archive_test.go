@@ -115,6 +115,28 @@ func TestInvisibleSeparatorsAndShortNames(t *testing.T) {
 	}
 }
 
+func TestIgnorablesSingleCharactersAndPrivateFragments(t *testing.T) {
+	a, err := Read([]byte(`{
+		"title":"Demo F\u034finch 芳的照片 42 Oak Street Old Pier",
+		"people":[{"id":"a","name":"Demo Finch","living":true,"aliases":["42 Oak Street [private]","[private] Old Pier"]}],
+		"privateTerms":["芳","海","ひ","ア","김","ก","ກ","ក","က","ཀ","In\u034fside"]
+	}`))
+	if err != nil || a.Title.EN != "[private] [private]的照片 [private] [private]" || a.Verify() != nil {
+		t.Fatal("missed private fragments", a.Title.EN, err)
+	}
+	for _, c := range "\u034f\u115f\u1160\u17b4\u17b5\u180b\u180e\u180f\u2060\u2065\u206f\ufe00\ufe0f\uffa0\ufff0\U000e0100\U000e01ef\U000e0fff" {
+		text := "Demo F" + string(c) + "inch"
+		if a.clean(text) != marker || a.Check(text) == nil {
+			t.Errorf("missed ignorable %U", c)
+		}
+	}
+	for _, text := range []string{"芳的照片", "海中", "山ひ山", "山ア山", "김의", "ขกข", "ຂກຂ", "ខកខ", "ခကခ", "ཁཀཁ", "42 Oak Street", "Old Pier", "Inside"} {
+		if !strings.Contains(a.clean(text), marker) || a.Check(text) == nil {
+			t.Errorf("missed private text %q", text)
+		}
+	}
+}
+
 func TestOversizedPrivateTermFailsWithoutDisclosure(t *testing.T) {
 	data := []byte(`{"title":"Example","privateTerms":["` + strings.Repeat("SensitiveFixture ", 2000) +
 		`"],"people":[{"id":"a","name":"Public","living":false}]}`)
@@ -187,10 +209,24 @@ func TestNestedSchemaAndApprovedPlateReferences(t *testing.T) {
 	if _, err := Read(bytes.Replace(data, []byte(`["baggage.jpg"]`), []byte(`["unknown.jpg"]`), 1)); err == nil {
 		t.Fatal("accepted an unknown chapter plate")
 	}
+	if _, err := Read(bytes.Replace(data, []byte(`["baggage.jpg"]`), []byte(`["Baggage.jpg"]`), 1)); err == nil {
+		t.Fatal("accepted a chapter reference with the wrong case")
+	}
 	changed = bytes.Replace(data, []byte(`"role": "chart"`), []byte(`"role": "chart", "private": true`), 1)
 	a, err = Read(changed)
 	if err != nil || len(a.Plates) != 5 || a.Check("A chart") != nil || a.Check("New York Bay and Harbor, 1910") == nil {
 		t.Fatal("a hidden plate must withhold the caption, not blacklist its subject IDs or role", err)
+	}
+}
+
+func TestPlateCaseCollisionBeforeApproval(t *testing.T) {
+	for _, name := range []string{"portrait.jpg", "Portrait.jpg"} {
+		data := `{"title":"Test","people":[{"id":"a","name":"Public","living":false}],"plates":[
+			{"file":"portrait.jpg","caption":"Private","private":true,"approved":false},
+			{"file":"` + name + `","caption":"Public","approved":true}]}`
+		if _, err := Read([]byte(data)); err == nil || !strings.Contains(err.Error(), "duplicate plate") {
+			t.Fatal("expected duplicate plate error", name, err)
+		}
 	}
 }
 
@@ -358,6 +394,31 @@ func TestImportGEDCOMRestrictionsAliasesAndParentFamilies(t *testing.T) {
 		if _, err := ImportGEDCOM([]byte(header + families + "0 TRLR\n")); err == nil {
 			t.Fatal("accepted ambiguous family records")
 		}
+	}
+}
+
+func TestGEDCOMRestrictedEventsAndFamilies(t *testing.T) {
+	const header = "0 HEAD\n1 GEDC\n2 VERS 5.5.1\n0 @A@ INDI\n1 NAME Sample\n"
+	for _, restriction := range []string{"confidential", "LOCKED", "Privacy"} {
+		resn := "2 RESN " + restriction + "\n2 RESN none\n"
+		for _, event := range []string{"1 DEAT Y\n" + resn, "1 DEAT\n2 DATE 2014\n" + resn, "1 DEAT Y\n" + resn + "2 DATE 2014\n"} {
+			in := header + event + "0 @B@ INDI\n1 BIRT\n" + resn + "2 DATE 1932\n1 DEAT Y\n" +
+				"0 @C@ INDI\n1 BIRT\n2 DATE 1950\n" + resn + "1 DEAT\n2 DATE 2020\n" +
+				"0 @F@ FAM\n1 HUSB @A@\n1 WIFE @B@\n1 CHIL @C@\n1 RESN " + restriction + "\n1 RESN none\n0 TRLR\n"
+			data, err := ImportGEDCOM([]byte(in))
+			if err != nil {
+				t.Fatal(err)
+			}
+			a, err := Read(data)
+			if err != nil || !a.People[0].Living || a.People[1].Living || a.People[2].Died != 2020 ||
+				bytes.Contains(data, []byte("2014")) || bytes.Contains(data, []byte(`"born"`)) ||
+				len(a.couples) != 0 || len(a.People[2].Parents) != 0 {
+				t.Fatal("restricted event or family imported", event, err)
+			}
+		}
+	}
+	if _, err := ImportGEDCOM([]byte(header + "1 NAME Bad\xff\n0 TRLR\n")); err == nil {
+		t.Fatal("accepted invalid UTF-8")
 	}
 }
 

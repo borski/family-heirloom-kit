@@ -144,13 +144,14 @@ func validate(data []byte) (object, error) {
 			return nil, errors.New("missing parent or ancestry cycle")
 		}
 	}
-	files := map[string]bool{}
+	files := map[string]string{}
 	for _, plate := range list(source["plates"]) {
 		file := plate.(object)["file"].(string)
-		if files[file] {
+		key := strings.ToLower(file)
+		if files[key] != "" {
 			return nil, errors.New("duplicate plate file")
 		}
-		files[file] = true
+		files[key] = file
 		for _, box := range list(plate.(object)["boxes"]) {
 			r := box.(object)["rect"].([]any)
 			x, y, w, h := r[0].(float64), r[1].(float64), r[2].(float64), r[3].(float64)
@@ -167,8 +168,9 @@ func validate(data []byte) (object, error) {
 			return nil, errors.New("duplicate chapter ID")
 		}
 		chapters[id] = true
-		for _, file := range list(c["plates"]) {
-			if !files[file.(string)] {
+		for _, ref := range list(c["plates"]) {
+			file := ref.(string)
+			if files[strings.ToLower(file)] != file {
 				return nil, errors.New("unknown chapter plate")
 			}
 		}

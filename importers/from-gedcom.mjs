@@ -35,6 +35,11 @@ export function fromGedcom(text) {
     }
     if (!current) throw new Error('Missing record')
     if (level === '1') event = tag
+    if (tag === 'RESN' && /^(confidential|locked|privacy)$/i.test(value.trim())) {
+      if (level === '1') current.private = true
+      if (level === '2' && event === 'BIRT') current.hideBirth = true
+      if (level === '2' && event === 'DEAT') current.hideDeath = true
+    }
     if (current.tag === 'HEAD' && event === 'GEDC' && level === '2' && tag === 'VERS') version = value
     if (current.tag === 'INDI') {
       if ((level === '1' && tag === 'NAME') || (level === '2' && tag === 'NICK' && event === 'NAME')) {
@@ -42,7 +47,6 @@ export function fromGedcom(text) {
         if (tag === 'NAME' && current.name === undefined) current.name = name
         else if (name) (current.aliases ??= []).push(name)
       }
-      if (level === '1' && tag === 'RESN' && /^(confidential|locked|privacy)$/i.test(value.trim())) current.private = true
       if (level === '1' && tag === 'SEX') current.sex = ['M', 'F'].includes(value) ? value : 'U'
       if (level === '1' && tag === 'DEAT') {
         if (current.deathSeen || (value !== '' && value !== 'Y')) {
@@ -67,16 +71,18 @@ export function fromGedcom(text) {
   const people = new Map()
   for (const row of records.values()) {
     if (row.tag !== 'INDI') continue
-    const { name, sex = 'U', born, died } = row
+    const { name, sex = 'U' } = row
+    const born = row.hideBirth ? undefined : row.born
+    const died = row.hideDeath ? undefined : row.died
     people.set(row.ref, {
       id: `i${people.size + 1}`, name: name || 'Unknown', parents: [], sex,
-      living: !row.confirmed && !died, ...(born && { born }), ...(died && { died }),
+      living: row.hideDeath || (!row.confirmed && !died), ...(born && { born }), ...(died && { died }),
       ...(row.private && { private: true }), ...(row.aliases && { aliases: row.aliases })
     })
   }
   const linked = new Set()
   for (const family of records.values()) {
-    if (family.tag !== 'FAM') continue
+    if (family.tag !== 'FAM' || family.private) continue
     if (family.parents.length > 2) throw new Error('Review families with more than two parents before import')
     for (const ref of [...family.parents, ...family.children]) {
       if (!people.has(ref)) throw new Error('Missing family member')
@@ -96,4 +102,8 @@ export function fromGedcom(text) {
   return validate({ title: 'Family archive', people: [...people.values()] })
 }
 
-if (import.meta.main) console.log(JSON.stringify(fromGedcom(await Bun.file(Bun.argv[2]).text()), null, 2))
+if (import.meta.main) {
+  const bytes = await Bun.file(Bun.argv[2]).bytes()
+  const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  console.log(JSON.stringify(fromGedcom(text), null, 2))
+}

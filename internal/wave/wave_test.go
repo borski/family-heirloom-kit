@@ -1,10 +1,39 @@
 package wave
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
 )
+
+func TestEvidenceHTMLAndByteOrder(t *testing.T) {
+	root := t.TempDir()
+	put := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, name), []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("a&b.pdf", "record")
+	put("\ue000.txt", "first")
+	put("𠮷.txt", "second")
+	put("log.html", `<a href=a&amp;b.pdf>scan</a><img src='a&#38;b.pdf'><a HREF="a&#x26;b&#46;pdf#page">page</a>`)
+	if err := Verify(root, true); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(root, "manifest.json"))
+	if err != nil || bytes.Index(data, []byte("\ue000.txt")) >= bytes.Index(data, []byte("𠮷.txt")) {
+		t.Fatal("non-UTF-8 manifest order", err)
+	}
+	for _, bad := range []string{`<a href=missing.pdf>`, `<img SRC=missing.png>`, `<img src='missing.png'>`,
+		`<a href="missing.pdf">`, `<a href=missing&#46;pdf>`, `<a href=&#46;&#46;/a&amp;b.pdf>`} {
+		put("log.html", bad)
+		if Verify(root, true) == nil {
+			t.Fatal("accepted bad HTML reference", bad)
+		}
+	}
+}
 
 func TestManifestCaseCollision(t *testing.T) {
 	for _, name := range []string{"Manifest.json", "MANIFEST.JSON", "wave/MaNiFeSt.JsOn"} {

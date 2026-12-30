@@ -2,8 +2,59 @@ package assets
 
 import (
 	"os"
+	"path/filepath"
+	"syscall"
 	"testing"
 )
+
+func TestInitConflictPreservesDirectory(t *testing.T) {
+	for name, init := range map[string]func(string) error{"archive.json": Init, "case": Init, "dossier.json": InitDossier} {
+		dir := t.TempDir()
+		if err := os.Chmod(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("existing"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if init(dir) == nil {
+			t.Fatal("accepted conflicting destination", name)
+		}
+		if info, err := os.Stat(dir); err != nil || info.Mode().Perm() != 0755 {
+			t.Fatal("changed permissions on conflict", name, err)
+		}
+		if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+			t.Fatal("partially initialized a conflicting project", name, err)
+		}
+	}
+}
+
+func TestOverridesRejectLinksAndPipes(t *testing.T) {
+	dir := t.TempDir()
+	l, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	for _, prefix := range []string{"", "templates/"} {
+		if err := l.MkdirAll(prefix+"site", 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := l.WriteFile(prefix+"site/other", []byte("inside"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := l.Symlink("other", prefix+"site/index.html"); err != nil {
+			t.Fatal(err)
+		}
+		if err := syscall.Mkfifo(filepath.Join(dir, prefix, "site/viewer.js"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"site/index.html", "site/viewer.js"} {
+			if _, err := l.Read(name); err == nil {
+				t.Fatal("read a nonregular override", prefix+name)
+			}
+		}
+	}
+}
 
 func TestInitSecuresExistingDirectory(t *testing.T) {
 	for _, init := range []func(string) error{Init, InitDossier} {

@@ -74,6 +74,23 @@ test('invisible formats and all whitespace separators cannot split a private nam
   expect(() => redact(source)).toThrow(/^Private term too long, shorten it before publication$/)
 })
 
+test('default ignorables, single unspaced characters and marker-separated fragments are protected', () => {
+  const source = {
+    people: [{ id: 'a', living: true, name: 'Demo Finch', aliases: ['42 Oak Street [private]', '[private] Old Pier'] }],
+    privateTerms: ['芳', 'ひ', 'ア', '김', 'ก', 'ກ', 'ក', 'က', 'ཀ', 'In\u034fside']
+  }
+  const check = title => {
+    expect(redact({ ...source, title }).title).toContain('[private]')
+    expect(() => assertCleanZeroLeak(title, source)).toThrow(/Private text/)
+  }
+  for (const c of '\u034f\u115f\u1160\u17b4\u17b5\u180b\u180e\u180f\u2060\u2065\u206f\ufe00\ufe0f\uffa0\ufff0\u{e0100}\u{e01ef}\u{e0fff}') {
+    check(`Demo F${c}inch`)
+  }
+  for (const title of ['芳的照片', '山ひ山', '山ア山', '김의', 'ขกข', 'ຂກຂ', 'ខកខ', 'ခကခ', 'ཁཀཁ', '42 Oak Street', 'Old Pier', 'Inside']) check(title)
+  expect(redact({ ...source, title: 'Demo F\u034finch 芳的照片 42 Oak Street Old Pier' }).title)
+    .toBe('[private] [private]的照片 [private] [private]')
+})
+
 test('short clitic names and unspaced scripts respect combining-mark boundaries', () => {
   const source = { people: [], privateTerms: ['דוד', 'גד', 'عمر', 'علي', 'عز', 'ລາ', 'កខ', 'ကခ', 'ཀཁ', 'Bo'] }
   for (const title of ['לדוד', 'וגד', 'وعمر', 'بعلي', 'فعز', 'ກລາກ', 'ចកខច', 'ဂကခဂ', 'གཀཁག']) {
@@ -97,6 +114,19 @@ test('legacy named entity prefixes are decoded or rejected without treating JS c
   expect(() => checkHTML('<script>const a = ok&&ready\x3b if (ok && next &&notReady) run()</script>', source)).not.toThrow()
 })
 
+test('visible HTML joins inline text, skips raw-text decoding and rejects double ampersand references', () => {
+  const source = { people: [], privateTerms: ['Demo Finch', 'Eva Álvarez'] }
+  for (const html of ['<p>Demo <em>Finch</em></p>', '<p>De<!-- note -->mo <i title=">">F&#105\x3bnch</i></p>',
+    '<p>Eva <b>&#193\x3b</b>lvarez</p>', '<p>Demo<style>i{color:red}</style> Finch</p>',
+    '<style title="Demo&#32\x3bFinch"></style>', '<script>const name = "Demo Finch"</script>']) {
+    expect(() => checkHTML(html, source)).toThrow(/Private text/)
+  }
+  for (const text of ['Eva &&Aacute\x3blvarez', 'Eva &&Dop\x3bemo Finch', 'Eva &&Dopf\x3bemo Finch']) {
+    expect(() => checkHTML(`<p>${text}</p>`, source)).toThrow(/HTML entity/)
+  }
+  expect(() => checkHTML('<script>if (ok &&notReady) run()</script><style>/* Eva &&Aacute\x3blvarez */</style>', source)).not.toThrow()
+})
+
 test('validated sex enums are not private narrative', () => {
   const source = validate({ title: 'Example', people: ['M', 'F', 'U'].map(sex => ({ id: sex, name: 'Public', living: false, sex })),
     privateTerms: ['M', 'F', 'U'] })
@@ -106,7 +136,7 @@ test('validated sex enums are not private narrative', () => {
 
 test('viewer must have exactly one archive element and only its inner JSON is exempt', () => {
   const island = '<script type="application/json" id="archive">{}</script>'
-  for (const id of ['id="archive"', "Id='ArCHive'", 'ID=archive']) {
+  for (const id of ['id="archive"', "Id='archive'", 'ID=archive']) {
     const valid = island.replace('id="archive"', id)
     expect(() => checkHTML(valid, demo, '{}')).not.toThrow()
     for (const html of [
@@ -115,7 +145,8 @@ test('viewer must have exactly one archive element and only its inner JSON is ex
       valid.replace('<script ', '<script title="> Demo&#32\x3bFinch" '), valid.replace('type=', 'type="text/plain" type=')
     ]) expect(() => checkHTML(html, demo, '{}')).toThrow()
   }
-  for (const html of [`<!--${island}-->`, '<p id="arch&#105\x3bve"></p>' + island, island.replace('</script>', '')]) {
+  for (const html of [`<!--${island}-->`, '<p id="arch&#105\x3bve"></p>' + island, island.replace('</script>', ''),
+    island.replace('archive', 'ArCHive')]) {
     expect(() => checkHTML(html, demo, '{}')).toThrow()
   }
 })
@@ -132,6 +163,11 @@ test('only complete approved image URLs, including JSON sources, are exempt from
     `<style>i{background:url(${prefix}YQ==)}</style>`, '<p title="DATA:IMAGE/PNG\x3bbase64,YQ==">',
     '<p title="data&#58\x3bimage/png\x3bbase64,YQ==">', `<img src="${plates[0].src}" alt="2023">`
   ]) expect(() => check(text)).toThrow()
+  for (const attr of ['src', 'HREF', 'xlink:href']) {
+    for (const sep of ['\t', '\r', '\n', '&#9\x3b', '&Tab\x3b', '&NewLine\x3b']) {
+      expect(() => check(`<image ${attr}="data:${sep}image/png\x3bbase64,YQ==">`)).toThrow('Unapproved inline image')
+    }
+  }
   const viewer = src => {
     const json = JSON.stringify({ src })
     checkHTML(`<script id=archive type="application/json">${json}</script>`, source, json, plates)
@@ -173,15 +209,39 @@ test('PNG metadata and trailers are removed without changing pixels', () => {
   expect(() => stripExif(Buffer.from('not a photo'))).toThrow()
 })
 
-test('PNG enforces dimensions, complete bounded IDAT streams and valid scanline filters', () => {
-  const chunk = (type, bytes) => {
-    const result = Buffer.alloc(12 + bytes.length)
-    result.writeUInt32BE(bytes.length)
-    result.write(type, 4)
-    bytes.copy(result, 8)
-    result.writeUInt32BE(crc32(result.subarray(4, -4)), result.length - 4)
-    return result
+function chunk(type, bytes) {
+  const result = Buffer.alloc(12 + bytes.length)
+  result.writeUInt32BE(bytes.length)
+  result.write(type, 4)
+  bytes.copy(result, 8)
+  result.writeUInt32BE(crc32(result.subarray(4, -4)), result.length - 4)
+  return result
+}
+
+test('PNG palettes and transparency respect color type, size, uniqueness and chunk order', () => {
+  const palette = size => chunk('PLTE', Buffer.alloc(size))
+  const alpha = size => chunk('tRNS', Buffer.alloc(size))
+  const image = (color, before = [], after = [], depth = 8) => {
+    const header = Buffer.from([0, 0, 0, 1, 0, 0, 0, 1, depth, color, 0, 0, 0])
+    const row = Buffer.alloc([2, 0, 4, 2, 3, 0, 5][color])
+    return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', header),
+      ...before, chunk('IDAT', deflateSync(row)), ...after, chunk('IEND', Buffer.alloc(0))])
   }
+  for (const good of [image(0, [alpha(2)]), image(2, [palette(3), alpha(6)]), image(2, [alpha(6)]),
+    image(3, [palette(3)]), image(3, [palette(768), alpha(256)]), image(4), image(6, [palette(3)])]) {
+    assertZeroGPS(good)
+  }
+  for (const bad of [image(0, [palette(3)]), image(4, [palette(3)]), image(3), image(3, [alpha(1), palette(3)]),
+    image(2, [alpha(6), palette(3)]), image(2, [palette(3), palette(3)]), image(0, [alpha(2), alpha(2)]),
+    image(2, [], [palette(3)]), image(0, [], [alpha(2)]), image(3, [palette(9)], [], 1),
+    ...[0, 1, 2, 4, 769, 771].map(size => image(3, [palette(size)])),
+    ...[1, 3].map(size => image(0, [alpha(size)])), ...[5, 7].map(size => image(2, [alpha(size)])),
+    ...[0, 3].map(size => image(3, [palette(6), alpha(size)])), image(4, [alpha(2)]), image(6, [alpha(6)])]) {
+    expect(() => stripExif(bad)).toThrow('Unsupported or damaged image')
+  }
+})
+
+test('PNG enforces dimensions, complete bounded IDAT streams and valid scanline filters', () => {
   const image = (stream, width = 1, height = 1, interlace = 0) => {
     const header = Buffer.alloc(13)
     header.writeUInt32BE(width)
@@ -203,7 +263,7 @@ test('PNG enforces dimensions, complete bounded IDAT streams and valid scanline 
 
 test('JPEG removes APP and comments across scans, preserves escaped pixel data and rejects malformed lengths', () => {
   const start = [255, 216, 255, 192, 0, 11, 8, 0, 1, 0, 1, 1, 1, 17, 0]
-  const scan = [255, 218, 0, 2, 14, 255, 0, 15, 255, 208]
+  const scan = [255, 218, 0, 8, 1, 1, 0, 0, 63, 0, 14, 255, 0, 15, 255, 208]
   const end = [255, 217]
   const original = Buffer.from([...start, ...scan, ...scan, ...end])
   const tagged = Buffer.from([...start, 255, 225, 0, 5, 71, 80, 83, ...scan, 255, 254, 0, 3, 17, ...scan, ...end])
@@ -211,6 +271,10 @@ test('JPEG removes APP and comments across scans, preserves escaped pixel data a
   expect(stripExif(tagged)).toEqual(original)
   assertZeroGPS(original)
   expect(() => stripExif([255, 216, 255, 225, 255, 255])).toThrow()
+  for (const header of [[0, 2], [0, 6, 0, 0, 63, 0], [0, 6, 1, 0, 63, 0],
+    [0, 8, 2, 1, 0, 0, 63, 0], [0, 10, 2, 1, 0, 2, 0, 0, 63, 0]]) {
+    expect(() => stripExif([...start, 255, 218, ...header, 14, ...end])).toThrow('Unsupported or damaged image')
+  }
   for (const marker of [0xc0, 0xc1, 0xc2]) {
     const frame = Buffer.from(original)
     frame[3] = marker
@@ -274,6 +338,16 @@ test('childless spouses are reciprocal and strict nested fields cannot disappear
   expect(redact(reviewed).chapters[0].plates).toEqual([])
 })
 
+test('plate files are unique regardless of case or approval, while chapter references are exact', () => {
+  for (const file of ['portrait.jpg', 'Portrait.jpg']) {
+    const plates = [{ file: 'portrait.jpg', caption: 'Private', private: true, approved: false }, { file, caption: 'Public', approved: true }]
+    expect(() => validate({ ...demo, plates, chapters: [] })).toThrow(/Duplicate plate/)
+  }
+  const source = structuredClone(demo)
+  source.chapters[0].plates = ['Baggage.jpg']
+  expect(() => validate(source)).toThrow(/chapter/)
+})
+
 test('import treats missing death evidence and approximate dates as private', () => {
   const text = exportGedcom(demo)
   expect(fromGedcom(text.replace('2 DATE 2014', '2 DATE ABT 2014')).people[0].living).toBe(true)
@@ -310,6 +384,26 @@ test('GEDCOM preserves privacy notices, aliases, repeated sex and all parent-fam
   for (const families of ['0 @F1@ FAM\n1 CHIL @I1@\n0 @F2@ FAM\n1 CHIL @I1@\n',
     '0 @F1@ FAM\n1 HUSB @I1@\n1 WIFE @I1@\n1 HUSB @I1@\n']) {
     expect(() => fromGedcom(header + families + '0 TRLR\n')).toThrow(/families/)
+  }
+})
+
+test('GEDCOM restrictions before or after an event date or family links cannot be undone', () => {
+  const header = '0 HEAD\n1 GEDC\n2 VERS 5.5.1\n0 @A@ INDI\n1 NAME Sample\n'
+  for (const restriction of ['confidential', 'LOCKED', 'Privacy']) {
+    const resn = `2 RESN ${restriction}\n2 RESN none\n`
+    for (const event of [`1 DEAT Y\n${resn}`, `1 DEAT\n2 DATE 2014\n${resn}`, `1 DEAT Y\n${resn}2 DATE 2014\n`]) {
+      const { people } = fromGedcom(header + event + `0 @B@ INDI\n1 BIRT\n${resn}2 DATE 1932\n1 DEAT Y\n` +
+        `0 @C@ INDI\n1 BIRT\n2 DATE 1950\n${resn}1 DEAT\n2 DATE 2020\n` +
+        `0 @F@ FAM\n1 HUSB @A@\n1 WIFE @B@\n1 CHIL @C@\n1 RESN ${restriction}\n1 RESN none\n0 TRLR\n`)
+      expect(people[0].living).toBe(true)
+      expect(people[0].died).toBeUndefined()
+      expect(people[0].spouses).toBeUndefined()
+      expect(people[1].living).toBe(false)
+      expect(people[1].born).toBeUndefined()
+      expect(people[2].born).toBeUndefined()
+      expect(people[2].died).toBe(2020)
+      expect(people[2].parents).toEqual([])
+    }
   }
 })
 

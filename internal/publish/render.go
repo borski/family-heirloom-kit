@@ -109,11 +109,16 @@ func (r renderer) cover(title, edition, period, imprint string, plates []archive
 	})
 }
 
+func decimal(value float64) string {
+	return strconv.FormatFloat(value+0, 'f', -1, 64)
+}
+
 func (r renderer) mat(plate archive.Plate) (template.HTML, error) {
 	var boxes template.HTML
 	for i, b := range plate.Boxes {
-		rect, err := r.render("book/box.html", fields{"X": b.Rect[0], "Y": b.Rect[1], "W": b.Rect[2], "H": b.Rect[3],
-			"CX": min(97, max(3, b.Rect[0])), "CY": min(97, max(3, b.Rect[1])), "Number": i + 1})
+		rect, err := r.render("book/box.html", fields{
+			"X": decimal(b.Rect[0]), "Y": decimal(b.Rect[1]), "W": decimal(b.Rect[2]), "H": decimal(b.Rect[3]),
+			"CX": decimal(min(97, max(3, b.Rect[0]))), "CY": decimal(min(97, max(3, b.Rect[1]))), "Number": i + 1})
 		if err != nil {
 			return "", err
 		}
@@ -367,7 +372,7 @@ func (r renderer) atlas(a archive.Archive) (template.HTML, error) {
 			note = p.Note.EN
 		}
 		stop, err := r.render("atlas/stop.html", fields{"Name": p.Name.EN, "Note": note, "Tile": tile(p),
-			"Lat": strconv.FormatFloat(p.Lat+0, 'f', -1, 64), "Lon": strconv.FormatFloat(p.Lon+0, 'f', -1, 64),
+			"Lat": decimal(p.Lat), "Lon": decimal(p.Lon),
 			"Number": fmt.Sprintf("%02d", i+1), "Day": max(1, p.Day), "Region": p.Region})
 		if err != nil {
 			return "", err

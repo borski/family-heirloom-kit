@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { readFileSync, writeFileSync } from 'node:fs'
-import { css, en, escape, escapeText, load, options, read, render } from '../lib/archive.mjs'
+import { css, decimal, en, escape, escapeText, load, options, read, render } from '../lib/archive.mjs'
 import { stageBuild } from '../lib/output.mjs'
 import { checkProse } from '../gates/prose-hygiene.mjs'
 import { checkHTML } from '../gates/redact.mjs'
@@ -82,7 +82,8 @@ export async function buildBook(config, { archive, source, archiveDigest } = loa
       Mat: render('book/mat.html', {
         Image: escape(plate.src), Caption: escape(en(plate.caption)),
         Boxes: plate.boxes.map(({ rect: [X, Y, W, H] }, n) => render('book/box.html', {
-          X, Y, W, H, CX: clamp(X), CY: clamp(Y), Number: n + 1
+          X: decimal(X), Y: decimal(Y), W: decimal(W), H: decimal(H),
+          CX: decimal(clamp(X)), CY: decimal(clamp(Y)), Number: n + 1
         })).join('')
       }),
       Notes: plate.boxes.map((box, j) => `<p><b>${j + 1}.</b> ${escapeText(en(box.text))}</p>`).join(''),

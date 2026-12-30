@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io/fs"
 	"net/url"
 	"os"
@@ -26,12 +27,15 @@ type row struct {
 	Bytes  int    `json:"bytes"`
 }
 
-var refs = regexp.MustCompile(`(?im)\]\(\s*(?:<([^>]+)>|([^\s)]+))|\b(?:src|href)\s*=\s*["']([^"']+)["']|^\s*\[[^]]+\]:\s*(\S+)`)
+var refs = regexp.MustCompile(`(?im)\]\(\s*(?:<([^>]+)>|([^\s)]+))|^\s*\[[^]]+\]:\s*(\S+)|\b(?:src|href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+))`)
 var remote = regexp.MustCompile(`(?i)^(https?:|mailto:|data:)`)
 
 func links(name string, data []byte, paths map[string]bool) error {
 	for _, m := range refs.FindAllStringSubmatch(string(data), -1) {
-		ref := strings.Join(m[1:], "")
+		ref := strings.Join(m[1:4], "")
+		if ref == "" {
+			ref = strings.TrimSpace(html.UnescapeString(strings.Join(m[4:], "")))
+		}
 		if remote.MatchString(ref) {
 			continue
 		}

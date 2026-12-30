@@ -215,6 +215,7 @@ function render() {
   document.documentElement.lang = lang
   disposeGlobe?.()
   const page = document.querySelector('#page')
+  const contribution = page.querySelector('footer details')
   page.innerHTML = `<nav><div class="controls"><a class="brand" href="#family">${tr('Family archive', 'Archivo familiar')}</a>
     <a href="atlas.html">Atlas</a>
     ${data.plates.length ? `<a href="#plates">${tr('Plates', 'Láminas')}</a>` : ''}
@@ -230,7 +231,7 @@ function render() {
     <section><h2>${tr('Lifespan horizon', 'Vidas en el tiempo')}</h2>${horizon()}</section></main>
     <footer><a href="atlas.html">${tr('Open the offline atlas', 'Abrir el atlas sin conexión')}</a></footer>`
   if (location.protocol === 'https:' && !document.body.hasAttribute('data-showcase')) {
-    window.mountIntake?.(page.querySelector('footer'), tr)
+    window.mountIntake?.(page.querySelector('footer'), tr, contribution)
   }
   const theme = document.querySelector('#theme')
   theme.value = document.documentElement.dataset.theme

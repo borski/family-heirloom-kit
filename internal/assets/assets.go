@@ -24,10 +24,17 @@ func (l Loader) Read(name string) ([]byte, error) {
 		return nil, fs.ErrInvalid
 	}
 	for _, candidate := range []string{"templates/" + name, name} {
-		b, err := l.ReadFile(candidate)
-		if !errors.Is(err, fs.ErrNotExist) {
-			return b, err
+		info, err := l.Lstat(candidate)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
 		}
+		if err != nil {
+			return nil, err
+		}
+		if !info.Mode().IsRegular() {
+			return nil, errors.New("expected a regular override file, not a link or device")
+		}
+		return l.ReadFile(candidate)
 	}
 	return kit.Defaults.ReadFile(name)
 }
@@ -60,21 +67,21 @@ func (l Loader) Eject(target string) error {
 			return err
 		}
 	}
-	return l.create(files)
+	return l.create(files, false)
 }
 
-func privateDir(dir string) error {
+func projectDir(dir string) error {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
 	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
 		return errors.New("use a private project directory, not a link")
 	}
-	return os.Chmod(dir, 0700)
+	return nil
 }
 
 func Init(dir string) error {
-	if err := privateDir(dir); err != nil {
+	if err := projectDir(dir); err != nil {
 		return err
 	}
 	l, err := Open(dir)
@@ -82,6 +89,9 @@ func Init(dir string) error {
 		return err
 	}
 	defer l.Close()
+	if info, err := l.Lstat("case"); !errors.Is(err, fs.ErrNotExist) && (err != nil || !info.IsDir()) {
+		return errors.New("expected a case directory, not a file or link")
+	}
 	files := map[string][]byte{".gitignore": []byte("# Everything in this family project is private by default.\n*\n")}
 	for _, name := range []string{
 		"project/AGENTS.md", "project/README.md", "project/llms.txt", "mcp.example.json", "archive.schema.json",
@@ -100,14 +110,14 @@ func Init(dir string) error {
 		}
 		files[strings.TrimPrefix(strings.TrimPrefix(name, "examples/demo-family/"), "project/")] = b
 	}
-	if err := l.create(files); err != nil {
+	if err := l.create(files, true); err != nil {
 		return err
 	}
 	return l.MkdirAll("case", 0700)
 }
 
 func InitDossier(dir string) error {
-	if err := privateDir(dir); err != nil {
+	if err := projectDir(dir); err != nil {
 		return err
 	}
 	l, err := Open(dir)
@@ -130,13 +140,19 @@ func InitDossier(dir string) error {
 		}
 		files[path.Base(name)] = b
 	}
-	return l.create(files)
+	return l.create(files, true)
 }
 
-func (l Loader) create(files map[string][]byte) error {
+func (l Loader) create(files map[string][]byte, secureDir bool) error {
 	for name := range files {
 		if _, err := l.Lstat(name); !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("refusing to overwrite %s", name)
+		}
+	}
+	// Don't change permissions on a directory we can't initialize.
+	if secureDir {
+		if err := l.Chmod(".", 0700); err != nil {
+			return err
 		}
 	}
 	for name, data := range files {

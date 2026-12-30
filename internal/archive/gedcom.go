@@ -163,6 +163,7 @@ func (a Archive) ValidateGEDCOM(data []byte) error {
 
 var gedLine = regexp.MustCompile(`^(\d+) (?:(@[^@ ]+@) )?(\w+)(?: (.*))?$`)
 var exactDate = regexp.MustCompile(`^(?:\d{1,2} [A-Z]{3} )?(\d{4})$`)
+var restriction = regexp.MustCompile(`(?i)^(confidential|locked|privacy)$`)
 
 func eventYear(value string) int {
 	m := exactDate.FindStringSubmatch(value)
@@ -185,10 +186,12 @@ func ImportGEDCOM(data []byte) ([]byte, error) {
 		return nil, errors.New("expected UTF-8")
 	}
 	type record struct {
-		kind              string
-		person            object
-		parents, children []string
-		deathSeen         bool
+		kind                 string
+		person               object
+		parents, children    []string
+		deathSeen            bool
+		restricted           bool
+		hideBirth, hideDeath bool
 	}
 	var current *record
 	var records []*record
@@ -226,6 +229,17 @@ func ImportGEDCOM(data []byte) ([]byte, error) {
 		if level == "1" {
 			event = tag
 		}
+		// Restrictions can follow the dates or links they protect.
+		if tag == "RESN" && restriction.MatchString(strings.TrimSpace(value)) {
+			switch {
+			case level == "1":
+				current.restricted = true
+			case level == "2" && event == "BIRT":
+				current.hideBirth = true
+			case level == "2" && event == "DEAT":
+				current.hideDeath = true
+			}
+		}
 		switch current.kind {
 		case "HEAD":
 			if event == "GEDC" && level == "2" && tag == "VERS" {
@@ -244,11 +258,6 @@ func ImportGEDCOM(data []byte) ([]byte, error) {
 			}
 			if level == "1" {
 				switch tag {
-				case "RESN":
-					switch strings.ToLower(strings.TrimSpace(value)) {
-					case "confidential", "locked", "privacy":
-						p["private"] = true
-					}
 				case "SEX":
 					if value == "F" || value == "M" {
 						p["sex"] = value
@@ -293,9 +302,22 @@ func ImportGEDCOM(data []byte) ([]byte, error) {
 	linked := map[string]bool{}
 	for _, r := range records {
 		if r.kind == "INDI" {
+			if r.restricted {
+				r.person["private"] = true
+			}
+			if r.hideBirth {
+				delete(r.person, "born")
+			}
+			if r.hideDeath {
+				delete(r.person, "died")
+				r.person["living"] = true
+			}
 			if r.person["name"] == nil || r.person["name"] == "" {
 				r.person["name"] = "Unknown"
 			}
+			continue
+		}
+		if r.restricted {
 			continue
 		}
 		parents := []string{}

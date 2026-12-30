@@ -72,8 +72,8 @@ func checkBinding(t *testing.T, pdf bool) {
 func TestCommandFeedback(t *testing.T) {
 	t.Chdir(t.TempDir())
 	for _, tc := range []struct{ args, message string }{
-		{"version", "heirloom v0.2.3"},
-		{"--version", "heirloom v0.2.3"},
+		{"version", "heirloom v0.2.4"},
+		{"--version", "heirloom v0.2.4"},
 		{"init family", "Initialized project in family"},
 		{"dossier init memorial", "Initialized dossier in memorial"},
 	} {
@@ -101,6 +101,28 @@ func TestCommandFeedback(t *testing.T) {
 	if !bytes.Contains(read(t, "family/docs/ARCHIVE-PLAYBOOK.md"), []byte("../README.md#work-together")) ||
 		!bytes.Contains(read(t, "family/README.md"), []byte("\n## Work together\n")) {
 		t.Fatal("installed playbook has a broken manifest link")
+	}
+}
+
+func TestVerifyRejectsSecondDirectory(t *testing.T) {
+	t.Chdir(t.TempDir())
+	command(t, "init", "other")
+	path := "other/manifest.png"
+	original := read(t, path)
+	tagged := append(original, []byte("extra")...)
+	put(t, path, tagged)
+	for _, first := range []string{".", "other"} {
+		if err := run([]string{"verify", first, "--strip", "other"}, io.Discard); err == nil || err.Error() != usage {
+			t.Fatal("expected usage error for duplicate project directory", err)
+		}
+		if !bytes.Equal(read(t, path), tagged) {
+			t.Fatal("stripped a file from the wrong project")
+		}
+	}
+	command(t, "verify", "--strip", "other")
+	command(t, "verify", "other", "--strip")
+	if !bytes.Equal(read(t, path), original) {
+		t.Fatal("did not strip the selected project")
 	}
 }
 

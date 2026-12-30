@@ -114,3 +114,39 @@ func TestReviewedMemorial(t *testing.T) {
 		t.Fatal("unselected edition or unsafe text included")
 	}
 }
+
+func TestRegionalMemorialRequiresExactApprovalAndUsesPrimaryLanguage(t *testing.T) {
+	data, err := kit.Defaults.ReadFile("examples/demo-dossier/dossier.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []string{"en-GB", "es-MX"} {
+		if _, _, err := readMemorial(data, lang); err == nil {
+			t.Fatal("borrowed approval from the primary language", lang)
+		}
+	}
+	data = bytes.Replace(data, []byte(`"en": {`), []byte(`"en-GB": {`), 1)
+	data = bytes.Replace(data, []byte(`"es": {`), []byte(`"es-MX": {`), 1)
+	if _, _, err := readMemorial(data, "en-GB"); err != nil {
+		t.Fatal(err)
+	}
+	bad := bytes.Replace(data, []byte(`"biography": "Eva`), []byte(`"biography": "We`), 1)
+	if _, _, err := readMemorial(bad, "en-GB"); err == nil || !strings.Contains(err.Error(), "narrator") {
+		t.Fatal("skipped regional English narrator check", err)
+	}
+	a, edition, err := readMemorial(data, "es-MX")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := assets.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	r := renderer{Loader: l, theme: "classic-folio", templates: map[string]*template.Template{}}
+	doc, err := r.memorial(a, edition, "es-MX")
+	if err != nil || !strings.Contains(string(doc), `lang="es-MX"`) || !strings.Contains(string(doc), "Carta costera") ||
+		!strings.Contains(string(doc), "S.S. Carpathia.") || strings.Contains(string(doc), "Coast Chart No.") {
+		t.Fatal("incorrect regional annotation or fallback", err)
+	}
+}
