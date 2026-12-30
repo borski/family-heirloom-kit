@@ -59,6 +59,7 @@ function png(bytes) {
     const type = bytes.toString('latin1', offset + 4, offset + 8)
     requireValid(crc32(bytes.subarray(offset + 4, end - 4)) === bytes.readUInt32BE(end - 4))
     requireValid((offset === 8) === (type === 'IHDR'))
+    requireValid(!['acTL', 'fcTL', 'fdAT'].includes(type))
     if (type === 'IHDR') {
       requireValid(size === 13)
       const header = bytes.subarray(offset + 8, end - 4)

@@ -47,6 +47,48 @@ func TestDuplicateJSONKeys(t *testing.T) {
 	}
 }
 
+func TestRejectNULBeforeRedaction(t *testing.T) {
+	const data = `{"title":{"en":"House","es":"Casa"},"people":[{"id":"a","name":"Hidden","living":true,
+		"aliases":["Alias"]}],"privateTerms":["Secret"],"plates":[{"file":"scan.png","caption":"Unlisted","approved":false}]}`
+	for _, field := range []string{"House", "Casa", "Hidden", "Alias", "Secret", "Unlisted", "caption"} {
+		raw := strings.Replace(data, field, field[:1]+`\u0000`+field[1:], 1)
+		if _, err := Read([]byte(raw)); err == nil || err.Error() != "NUL in JSON string" {
+			t.Fatal("accepted embedded NUL or disclosed its field", err)
+		}
+	}
+	if _, err := Read([]byte(strings.Replace(data, "House", `House\\u0000`, 1))); err != nil {
+		t.Fatal("rejected literal escape text", err)
+	}
+}
+
+func TestPublicPersonIDsHaveNoGaps(t *testing.T) {
+	a, err := Read([]byte(`{"title":"House","people":[
+		{"id":"h","name":"Hidden","living":true,"parents":["a"]},
+		{"id":"a","name":"First","living":false,"parents":["x","b"],"spouses":["c"]},
+		{"id":"x","name":"Withheld","living":false,"private":true},
+		{"id":"b","name":"Second","living":false},
+		{"id":"c","name":"Third","living":false}],
+		"plates":[{"file":"scan.png","caption":"Group","approved":true,"subjects":["b","a"]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, id := range []string{"p4", "p1", "p5", "p2", "p3"} {
+		if a.People[i].ID != id {
+			t.Fatal("incorrect full-tree mapping", i)
+		}
+	}
+	public := a.Viewer(false)
+	if len(public.People) != 3 || public.People[0].ID != "p1" || public.People[1].ID != "p2" || public.People[2].ID != "p3" ||
+		strings.Join(public.People[0].Parents, ",") != "p2" || strings.Join(public.People[0].Spouses, ",") != "p3" ||
+		strings.Join(public.Plates[0].Subjects, ",") != "p2,p1" || strings.Join(a.People[1].Parents, ",") != "p5,p2" ||
+		strings.Join(a.People[0].Parents, ",") != "p1" {
+		t.Fatal("public identifiers leaked a gap or broke a relationship")
+	}
+	if _, err := a.GEDCOM(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestNormalizedRequiredAndOptionalText(t *testing.T) {
 	const data = `{"title":{"en":"House","es":"\u200b "},"people":[{"id":"a","name":"Public","living":false,"bio":{"en":"Story","es":"\ufeff"}}]}`
 	a, err := Read([]byte(data))
@@ -308,6 +350,15 @@ func TestProse(t *testing.T) {
 	}
 }
 
+func TestGEDCOMNameControls(t *testing.T) {
+	for _, control := range "\x00\x1f\x7f\u0080\u0085\u009f\u2028\u2029" {
+		a := Archive{People: []Person{{ID: "p1", Name: "One" + string(control) + "Two", Sex: "U"}}}
+		if _, err := a.GEDCOM(); err == nil || !strings.Contains(err.Error(), "unsafe GEDCOM name") {
+			t.Fatalf("accepted control %U: %v", control, err)
+		}
+	}
+}
+
 func TestGEDCOMRoundTrip(t *testing.T) {
 	a := demo(t)
 	ged, err := a.GEDCOM()
@@ -422,7 +473,13 @@ func TestImportDeathEvidence(t *testing.T) {
 
 func TestImportGEDCOMRestrictionsAliasesAndParentFamilies(t *testing.T) {
 	const header = "0 HEAD\n1 GEDC\n2 VERS 5.5.1\n0 @I1@ INDI\n1 NAME Primary /Name/\n2 NICK First Nick\n1 NAME Other /Name/\n2 NICK Second Nick\n1 SEX F\n1 SEX X\n1 DEAT Y\n"
-	for _, restriction := range []string{"confidential", "LOCKED", "Privacy"} {
+	for _, restriction := range []string{"", "  ", "none", " NoNe "} {
+		data, err := ImportGEDCOM([]byte(header + "1 RESN " + restriction + "\n0 TRLR\n"))
+		if err != nil || bytes.Contains(data, []byte(`"private"`)) {
+			t.Fatal("restricted empty or none", err)
+		}
+	}
+	for _, restriction := range []string{"confidential", "LOCKED", "Privacy", "vendor-only", "none, privacy"} {
 		data, err := ImportGEDCOM([]byte(header + "1 RESN " + restriction + "\n1 RESN none\n0 TRLR\n"))
 		if err != nil {
 			t.Fatal(err)
@@ -458,7 +515,7 @@ func TestImportGEDCOMRestrictionsAliasesAndParentFamilies(t *testing.T) {
 
 func TestGEDCOMRestrictedEventsAndFamilies(t *testing.T) {
 	const header = "0 HEAD\n1 GEDC\n2 VERS 5.5.1\n0 @A@ INDI\n1 NAME Sample\n"
-	for _, restriction := range []string{"confidential", "LOCKED", "Privacy"} {
+	for _, restriction := range []string{"confidential", "LOCKED", "Privacy", "vendor-only"} {
 		resn := "2 RESN " + restriction + "\n2 RESN none\n"
 		for _, event := range []string{"1 DEAT Y\n" + resn, "1 DEAT\n2 DATE 2014\n" + resn, "1 DEAT Y\n" + resn + "2 DATE 2014\n"} {
 			in := header + event + "0 @B@ INDI\n1 BIRT\n" + resn + "2 DATE 1932\n1 DEAT Y\n" +

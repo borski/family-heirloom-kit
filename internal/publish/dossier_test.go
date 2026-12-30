@@ -76,6 +76,17 @@ func TestReviewedMemorial(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, change := range [][2]string{
+		{`"title": "In remembrance"`, `"title": "In\u0000 remembrance"`},
+		{`"citations": ["Libro`, `"citations": ["Li\u0000bro`},
+		{`"es": {`, `"e\u0000s": {`},
+		{`"archive": {`, `"archive": {"privateTerms":["A\u0000B"],`},
+	} {
+		changed := bytes.Replace(data, []byte(change[0]), []byte(change[1]), 1)
+		if _, _, err := readMemorial(changed, "en"); err == nil || err.Error() != "NUL in JSON string" {
+			t.Fatal("expected NUL failure before selecting an edition", err)
+		}
+	}
+	for _, change := range [][2]string{
 		{`"archive": {`, `"archive": {}, "archive": {`},
 		{`"living": false`, `"living": true, "living": false`},
 		{`"en": {`, `"en": {"approved": false,`},

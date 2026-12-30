@@ -21,6 +21,35 @@ test('JSON key uniqueness is recursive, escape-aware and scoped to each object',
   expect(parseUniqueJSON(JSON.stringify(independent))).toEqual(independent)
 })
 
+test('embedded NULs fail before redaction, including keys, aliases and withheld strings', () => {
+  const source = { title: { en: 'House', es: 'Casa' }, people: [{ id: 'a', name: 'Hidden', living: true, aliases: ['Alias'] }],
+    privateTerms: ['Secret'], plates: [{ file: 'scan.png', caption: 'Unlisted', approved: false }] }
+  for (const field of ['House', 'Casa', 'Hidden', 'Alias', 'Secret', 'Unlisted', 'caption']) {
+    const raw = JSON.stringify(source).replace(field, field[0] + '\\u0000' + field.slice(1))
+    expect(() => parseUniqueJSON(raw)).toThrow('NUL in JSON string')
+    expect(() => validate(JSON.parse(raw))).toThrow('NUL in JSON string')
+  }
+  expect(() => parseUniqueJSON(String.raw`{"editions":{"es":{"citations":["A\u0000B"]}}}`)).toThrow('NUL in JSON string')
+  expect(parseUniqueJSON(String.raw`"House\\u0000"`)).toBe('House\\u0000')
+})
+
+test('dense public IDs preserve full-tree references, spouses and approved subjects', () => {
+  const source = { title: 'House', people: [
+    { id: 'h', name: 'Hidden', living: true, parents: ['a'] },
+    { id: 'a', name: 'First', living: false, parents: ['x', 'b'], spouses: ['c'] },
+    { id: 'x', name: 'Withheld', living: false, private: true },
+    { id: 'b', name: 'Second', living: false },
+    { id: 'c', name: 'Third', living: false }
+  ], plates: [{ file: 'scan.png', caption: 'Group', approved: true, subjects: ['b', 'a'] }] }
+  const { people, plates } = redact(validate(source))
+  expect(people.map(p => p.id)).toEqual(['p4', 'p1', 'p5', 'p2', 'p3'])
+  expect(people[0].parents).toEqual(['p1'])
+  expect(people[1].parents).toEqual(['p5', 'p2'])
+  expect(people[1].spouses).toEqual(['p3'])
+  expect(plates[0].subjects).toEqual(['p2', 'p1'])
+  expect(() => exportGedcom(source)).not.toThrow()
+})
+
 test('required fields need visible text and empty normalized optional translations are omitted', () => {
   const source = { title: { en: 'House', es: '\u200b ' }, people: [
     { id: 'a', name: 'Public', living: false, bio: { en: 'Story', es: '\ufeff' } }
@@ -164,6 +193,19 @@ test('visible HTML joins inline text, skips raw-text decoding and rejects double
   expect(() => checkHTML('<script>if (ok &&notReady) run()</script><style>/* Eva &&Aacute\x3blvarez */</style>', source)).not.toThrow()
 })
 
+test('block boundaries expose short protected names while inline elements stay joined', () => {
+  const source = { people: [{ id: 'a', name: 'Zoe', living: true }] }
+  for (const markup of [
+    '<p>Log</p><p>Z<em>oe</em></p>', 'Log<div>Z<span>oe</span></div>End',
+    '<header>Log</header>Z<strong>oe</strong><footer>End</footer>',
+    'Log<br>Z<a>o</a>e<hr>End', '<ul><li>Log</li><li>Z<i>oe</i></li><li>End</li></ul>',
+    '<table><tr><th>Log</th><td>Z<mark>oe</mark></td><td>End</td></tr></table>',
+    '<title>Log</title>Z<small>o</small><sup>e</sup><pre>End</pre>',
+    '<blockquote>Log</blockquote>Z<code>o</code><sub>e</sub><aside>End</aside>'
+  ]) expect(() => checkHTML(markup, source)).toThrow(/Private text/)
+  expect(() => checkHTML('<p>Log<span>Z<b>oe</b></span>End</p>', source)).not.toThrow()
+})
+
 test('validated sex enums are not private narrative', () => {
   const source = validate({ title: 'Example', people: ['M', 'F', 'U'].map(sex => ({ id: sex, name: 'Public', living: false, sex })),
     privateTerms: ['M', 'F', 'U'] })
@@ -203,11 +245,12 @@ test('only complete approved image URLs, including JSON sources, are exempt from
   ]) expect(() => check(text)).toThrow()
   expect(() => check('<iframe SRCDOC="hello"></iframe>')).toThrow(/srcdoc/)
   for (const attr of ['src', 'HREF', 'xlink:href', 'srcset', 'poster', 'background', 'style']) {
-    for (const sep of ['\t', '\r', '\n', '&#9\x3b', '&Tab\x3b', '&NewLine\x3b']) {
+    for (const sep of [' ', '\t', '\r', '\n', '\f', ' \t \f', '&#32\x3b', '&#9\x3b', '&Tab\x3b', '&NewLine\x3b']) {
       expect(() => check(`<image ${attr}="data:${sep}image/png\x3bbase64,YQ==">`)).toThrow('Unapproved inline image')
     }
   }
-  for (const url of [String.raw`d\61 ta:image/`, String.raw`data\:\69mage/`, String.raw`\000064ata:im\61 ge/`, 'da\\\nta:i\tmage/']) {
+  for (const url of [String.raw`d\61 ta:image/`, String.raw`data\:\69mage/`, String.raw`\000064ata:im\61 ge/`, 'da\\\nta:i\tmage/',
+    String.raw`d\61 ta\3a \20 image/`, 'data: image/', 'DATA : prefix IMAGE/', String.raw`d\61 ta: i\20 mage/`]) {
     const css = `background:url(${url}png\x3bbase64,YQ==)`
     for (const tag of [`<style>b{${css}}</style>`, `<i style="${css}"></i>`]) {
       expect(() => check(tag)).toThrow('Unapproved inline image')
@@ -219,6 +262,11 @@ test('only complete approved image URLs, including JSON sources, are exempt from
   }
   expect(() => viewer(plates[0].src)).not.toThrow()
   expect(() => viewer(prefix + 'YQ==')).toThrow('Unapproved inline image')
+  for (const scheme of ['data: ', 'data \f: ', 'DATA: prefix ', 'da\tta: ']) {
+    const url = scheme + 'image/png,YQ=='
+    expect(() => check(`<img src="${url}">`)).toThrow('Unapproved inline image')
+    expect(() => viewer(url)).toThrow('Unapproved inline image')
+  }
 })
 
 test('withheld subjects protect nested notes and captions, private death years stay hidden unless shared', () => {
@@ -262,6 +310,17 @@ function chunk(type, bytes) {
   result.writeUInt32BE(crc32(result.subarray(4, -4)), result.length - 4)
   return result
 }
+
+test('animation control and frame chunks cannot silently become a still PNG', () => {
+  const original = readFileSync(new URL('../examples/demo-family/manifest.png', import.meta.url))
+  for (const type of ['acTL', 'fcTL', 'fdAT']) {
+    for (const offset of [33, original.length - 12]) {
+      const data = Buffer.concat([original.subarray(0, offset), chunk(type, Buffer.alloc(8)), original.subarray(offset)])
+      expect(() => stripExif(data)).toThrow('Unsupported or damaged image')
+      expect(() => assertZeroGPS(data)).toThrow()
+    }
+  }
+})
 
 test('PNG palettes and transparency respect color type, size, uniqueness and chunk order', () => {
   const palette = size => chunk('PLTE', Buffer.alloc(size))
@@ -439,7 +498,10 @@ test('GEDCOM requires a real calendar date or one unambiguous declaration of dea
 
 test('GEDCOM preserves privacy notices, aliases, repeated sex and all parent-family assignments', () => {
   const header = '0 HEAD\n1 GEDC\n2 VERS 5.5.1\n0 @I1@ INDI\n1 NAME Primary /Name/\n2 NICK First Nick\n1 NAME Other /Name/\n2 NICK Second Nick\n1 SEX F\n1 SEX X\n1 DEAT Y\n'
-  for (const restriction of ['confidential', 'LOCKED', 'Privacy']) {
+  for (const restriction of ['', '  ', 'none', ' NoNe ']) {
+    expect(fromGedcom(`${header}1 RESN ${restriction}\n0 TRLR\n`).people[0].private).toBeUndefined()
+  }
+  for (const restriction of ['confidential', 'LOCKED', 'Privacy', 'vendor-only', 'none, privacy']) {
     const source = fromGedcom(`${header}1 RESN ${restriction}\n1 RESN none\n0 TRLR\n`)
     expect(source.people[0]).toMatchObject({
       name: 'Primary Name', aliases: ['First Nick', 'Other Name', 'Second Nick'], private: true, sex: 'U', living: false
@@ -457,7 +519,7 @@ test('GEDCOM preserves privacy notices, aliases, repeated sex and all parent-fam
 
 test('GEDCOM restrictions before or after an event date or family links cannot be undone', () => {
   const header = '0 HEAD\n1 GEDC\n2 VERS 5.5.1\n0 @A@ INDI\n1 NAME Sample\n'
-  for (const restriction of ['confidential', 'LOCKED', 'Privacy']) {
+  for (const restriction of ['confidential', 'LOCKED', 'Privacy', 'vendor-only']) {
     const resn = `2 RESN ${restriction}\n2 RESN none\n`
     for (const event of [`1 DEAT Y\n${resn}`, `1 DEAT\n2 DATE 2014\n${resn}`, `1 DEAT Y\n${resn}2 DATE 2014\n`]) {
       const { people } = fromGedcom(header + event + `0 @B@ INDI\n1 BIRT\n${resn}2 DATE 1932\n1 DEAT Y\n` +
@@ -483,4 +545,8 @@ test('GEDCOM pads early years and measures names in Unicode code points', () => 
   expect(exportGedcom(fromGedcom(ged))).toBe(ged)
   source.people[0].name += '𠮷'
   expect(() => exportGedcom(source)).toThrow(/name/)
+  for (const control of '\x1f\x7f\u0080\u0085\u009f\u2028\u2029') {
+    source.people[0].name = `One${control}Two`
+    expect(() => exportGedcom(source)).toThrow('Unsafe GEDCOM name')
+  }
 })

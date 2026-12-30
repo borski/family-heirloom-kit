@@ -87,7 +87,7 @@ export default {
       }
       if (url.pathname === '/upload') return await quarantine(request, env, url.origin)
       if (!['GET', 'HEAD'].includes(request.method)) return reply(405, 'Read only')
-      if (env.EXPOSE_FULL_TREE !== 'true' && /\/(?:full(?:\.html)?|family\.ged)\/*$/i.test(path)) {
+      if (env.EXPOSE_FULL_TREE !== 'true' && /[\\/](?:full(?:\.html)?|family\.ged)[\\/]*$/i.test(path)) {
         return reply(404, 'Not found')
       }
       const headers = new Headers(request.headers)

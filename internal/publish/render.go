@@ -222,13 +222,13 @@ func (r renderer) book(a archive.Archive) (template.HTML, error) {
 			line = "Parents: " + strings.Join(parents, " and ")
 		}
 		tmpl, quote := "book/entry.html", ""
+		if p.Quote != nil {
+			quote = p.Quote.EN
+		}
 		var chart template.HTML
 		var detail string
 		if i == 0 {
 			tmpl = "book/person.html"
-			if p.Quote != nil {
-				quote = p.Quote.EN
-			}
 			for _, plate := range a.Plates {
 				if plate.Role == "chart" && utf8.RuneCountInString(p.Story(r.voice)+quote+p.Source+line) <= 600 {
 					detail = "Chart detail · " + plate.Caption.EN

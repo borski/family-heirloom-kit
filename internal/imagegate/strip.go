@@ -53,6 +53,9 @@ func stripPNG(data []byte, pixels *bytes.Buffer) []byte {
 	out := bytes.Clone(data[:8])
 	data = data[8:]
 	var previous string
+	var color, depth byte
+	var palette int
+	var transparency, started bool
 	for len(data) >= 12 {
 		size := int(binary.BigEndian.Uint32(data))
 		if size < 0 || size > len(data)-12 || crc32.ChecksumIEEE(data[4:8+size]) != binary.BigEndian.Uint32(data[8+size:]) {
@@ -60,17 +63,41 @@ func stripPNG(data []byte, pixels *bytes.Buffer) []byte {
 		}
 		chunk := data[:12+size]
 		kind := string(chunk[4:8])
+		if (previous == "") != (kind == "IHDR") {
+			return nil
+		}
 		switch kind {
-		case "IDAT":
-			if pixels.Len() != 0 && previous != "IDAT" {
+		case "acTL", "fcTL", "fdAT":
+			// An animation isn't a still plate. Never silently discard frames.
+			return nil
+		case "IHDR":
+			if size != 13 {
 				return nil
 			}
+			depth, color = chunk[16], chunk[17]
+		case "PLTE":
+			if started || palette != 0 || transparency || color != 2 && color != 3 && color != 6 ||
+				size < 3 || size > 768 || size%3 != 0 {
+				return nil
+			}
+			palette = size / 3
+			if color == 3 && palette > 1<<depth {
+				return nil
+			}
+		case "tRNS":
+			if started || transparency || !(color == 0 && size == 2 || color == 2 && size == 6 ||
+				color == 3 && size >= 1 && size <= palette) {
+				return nil
+			}
+			transparency = true
+		case "IDAT":
+			if color == 3 && palette == 0 || started && previous != "IDAT" {
+				return nil
+			}
+			started = true
 			pixels.Write(chunk[8 : 8+size])
-			out = append(out, chunk...)
-		case "IHDR", "PLTE", "tRNS":
-			out = append(out, chunk...)
 		case "IEND":
-			if size != 0 {
+			if size != 0 || !started {
 				return nil
 			}
 			return append(out, chunk...)
@@ -78,9 +105,11 @@ func stripPNG(data []byte, pixels *bytes.Buffer) []byte {
 			if chunk[4] < 'a' || chunk[4] > 'z' {
 				return nil
 			}
+			chunk = nil
 		}
+		out = append(out, chunk...)
 		previous = kind
-		data = data[len(chunk):]
+		data = data[12+size:]
 	}
 	return nil
 }

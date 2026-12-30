@@ -87,8 +87,8 @@ func TestLocalOverridesAndEject(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := l.Stat("site/worker/_worker.js"); err != nil {
-		t.Fatal(err)
+	if _, err := l.Stat("site/worker/_worker.js"); !os.IsNotExist(err) {
+		t.Fatal("site ejection pinned the worker", err)
 	}
 	for _, file := range []string{"templates/" + name, name} {
 		data, err := l.ReadFile(file)
@@ -116,5 +116,33 @@ func TestLocalOverridesAndEject(t *testing.T) {
 	}
 	if l.Eject("../book") == nil || l.Eject("unknown") == nil || l.Eject("book") == nil {
 		t.Fatal("unsafe eject")
+	}
+}
+
+func TestWorkerRequiresExplicitEject(t *testing.T) {
+	for _, target := range []string{"site", "templates", "templates/site"} {
+		l, err := Open(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer l.Close()
+		if err := l.Eject(target); err != nil {
+			t.Fatal(err)
+		}
+		for _, prefix := range []string{"", "templates/"} {
+			path := prefix + "site/worker/_worker.js"
+			if _, err := l.Stat(path); !os.IsNotExist(err) {
+				t.Fatal("unexpected Worker override", target, path)
+			}
+			if err := l.Eject(prefix + "worker"); err != nil {
+				t.Fatal(err)
+			}
+			if info, err := l.Stat(path); err != nil || info.Size() == 0 || info.Mode().Perm() != 0600 {
+				t.Fatal("missing private worker override", err)
+			}
+			if err := l.Eject(prefix + "worker"); err == nil {
+				t.Fatal("overwrote worker")
+			}
+		}
 	}
 }

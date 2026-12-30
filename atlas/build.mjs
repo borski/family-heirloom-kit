@@ -36,7 +36,11 @@ function vector(places) {
   })
 }
 
-export async function buildAtlas(config, { archive, source } = load(config)) {
+export function buildAtlas(config, loaded) {
+  return stageBuild(config.out, stage => writeAtlas(config, stage, loaded ?? load(config)))
+}
+
+async function writeAtlas(config, stage, { archive, source }) {
   const { places } = archive
   const scene = archive.plates.find(p => p.role === 'scene')
   const html = render('atlas/atlas.html', {
@@ -49,10 +53,8 @@ export async function buildAtlas(config, { archive, source } = load(config)) {
   })
   const js = script(source, 'site/vendor/land.js') + '\n' + script(source, 'atlas/atlas.js') + '\n'
   checkHTML(html, source, undefined, archive.plates)
-  await stageBuild(config.out, async stage => {
-    await Bun.write(join(stage, 'atlas.html'), html)
-    await Bun.write(join(stage, 'atlas.js'), js)
-  })
+  await Bun.write(join(stage, 'atlas.html'), html)
+  await Bun.write(join(stage, 'atlas.js'), js)
 }
 
 if (import.meta.main) await buildAtlas(options())

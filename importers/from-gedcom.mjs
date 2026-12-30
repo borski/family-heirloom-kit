@@ -1,4 +1,5 @@
 import { validate } from '../lib/archive.mjs'
+import { writeDraft } from '../lib/output.mjs'
 
 const months = 'JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC'.split(' ')
 function eventYear(value) {
@@ -35,10 +36,10 @@ export function fromGedcom(text) {
     }
     if (!current) throw new Error('Missing record')
     if (level === '1') event = tag
-    if (tag === 'RESN' && /^(confidential|locked|privacy)$/i.test(value.trim())) {
-      if (level === '1') current.private = true
+    if (tag === 'RESN' && value.trim() && value.trim().toLowerCase() !== 'none') {
       if (level === '2' && event === 'BIRT') current.hideBirth = true
-      if (level === '2' && event === 'DEAT') current.hideDeath = true
+      else if (level === '2' && event === 'DEAT') current.hideDeath = true
+      else current.private = true
     }
     if (current.tag === 'HEAD' && event === 'GEDC' && level === '2' && tag === 'VERS') version = value
     if (current.tag === 'INDI') {
@@ -105,5 +106,5 @@ export function fromGedcom(text) {
 if (import.meta.main) {
   const bytes = await Bun.file(Bun.argv[2]).bytes()
   const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-  console.log(JSON.stringify(fromGedcom(text), null, 2))
+  writeDraft(fromGedcom(text))
 }

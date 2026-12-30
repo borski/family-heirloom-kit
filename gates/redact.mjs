@@ -6,6 +6,10 @@ const unspaced = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script
 const normalize = value => value.replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, '').normalize('NFKC')
 export const hasText = value => /[^\s\u0085]/u.test(normalize(value))
 const marker = '[private]'
+const imageURL = /data[ \t\r\n\f]*:[^"'>)]*?image\//i
+const stripURLWhitespace = text => text.replace(/[ \t\r\n\f]/g, '')
+const blocks = new Set(`p div li ul ol h1 h2 h3 h4 h5 h6 section article header footer nav aside main figure figcaption
+  blockquote tr td th dt dd br hr title pre table`.split(/\s+/))
 const eligibleIds = source => new Set(source.people.filter(person => !hidden(person)).map(person => person.id))
 const publicSubjects = (item, eligible) => (item.subjects ?? []).every(id => eligible.has(id))
 
@@ -74,7 +78,7 @@ export function assertCleanZeroLeak(output, source, approved = new Set()) {
   const rules = forbidden(source)
   function check(value) {
     if (typeof value === 'string') {
-      if (typeof output === 'object' && /data:image\//i.test(value)) throw new Error('Unapproved inline image')
+      if (typeof output === 'object' && imageURL.test(stripURLWhitespace(value))) throw new Error('Unapproved inline image')
       if (normalize(value).split(marker).some(part => rules.some(rule => part.search(rule) !== -1))) {
         throw new Error('Private text found. Publication stopped.')
       }
@@ -150,7 +154,7 @@ function viewerIsland(html, expected, source, approved) {
 function withoutPixels(html, approved) {
   let text = ''
   let offset = 0
-  for (const match of html.matchAll(/data:image\/[^"'<>`)]*/gi)) {
+  for (const match of html.matchAll(new RegExp(imageURL.source + '[^"\'<>`)]*', 'gi'))) {
     const url = match[0].replaceAll('&#43\x3b', '+')
     if (!approved.has(url)) throw new Error('Unapproved inline image')
     text += html.slice(offset, match.index) + url.slice(0, url.indexOf(',') + 1)
@@ -165,7 +169,7 @@ function checkCSS(css, source, approved) {
     const value = parseInt(hex, 16)
     return value && value <= 0x10ffff && !(value >= 0xd800 && value <= 0xdfff) ? String.fromCodePoint(value) : '\ufffd'
   })
-  if (/[\t\r\n]/.test(decoded)) withoutPixels(decoded.replace(/[\t\r\n]/g, ''), approved)
+  if (/[ \t\r\n\f]/.test(decoded)) withoutPixels(stripURLWhitespace(decoded), approved)
   assertCleanZeroLeak(withoutPixels(decoded, approved), source)
 }
 
@@ -177,14 +181,19 @@ export function checkHTML(html, source, expected, plates = []) {
   let css = ''
   let pending = ''
   let visible = ''
+  let boundary = false
   const markup = new HTMLRewriter().on('*', {
     element(tag) {
+      if (blocks.has(tag.tagName)) {
+        boundary = true
+        if (!tag.selfClosing && tag.tagName !== 'br' && tag.tagName !== 'hr') tag.onEndTag(() => { boundary = true })
+      }
       for (const [key, value] of tag.attributes) {
         if (key === 'srcdoc') throw new Error('srcdoc is not allowed')
         if (key === 'style') checkCSS(decodeEntities(value), source, approved)
         if (!['src', 'href', 'xlink:href', 'srcset', 'poster', 'background'].includes(key)) continue
-        const url = decodeEntities(value).replace(/[\t\r\n]/g, '')
-        if (/data:image\//i.test(url) && !approved.has(url)) throw new Error('Unapproved inline image')
+        const url = stripURLWhitespace(decodeEntities(value))
+        if (imageURL.test(url) && !approved.has(url)) throw new Error('Unapproved inline image')
       }
       if (!tag.selfClosing && (tag.tagName === 'script' || tag.tagName === 'style')) {
         rawText = tag.tagName
@@ -201,6 +210,8 @@ export function checkHTML(html, source, expected, plates = []) {
       if (rawText) return
       pending += chunk.text
       if (chunk.lastInTextNode) {
+        if (boundary && visible) visible += '\n'
+        boundary = false
         visible += decodeEntities(pending)
         pending = ''
       }
@@ -224,8 +235,10 @@ export function redact(source) {
     }
     return value
   }
-  const ids = new Map(source.people.map(({ id }, n) => [id, `p${n + 1}`]))
   const visible = eligibleIds(source)
+  const ids = new Map()
+  for (const id of visible) ids.set(id, `p${ids.size + 1}`)
+  for (const { id } of source.people) if (!visible.has(id)) ids.set(id, `p${ids.size + 1}`)
   if (ids.size !== source.people.length) throw new Error('Duplicate person')
   const people = source.people.map(person => {
     const id = ids.get(person.id)

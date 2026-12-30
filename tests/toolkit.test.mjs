@@ -3,7 +3,7 @@ import { Database } from 'bun:sqlite'
 import { createHash } from 'node:crypto'
 import fs, { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { load, options, read, root, themes } from '../lib/archive.mjs'
+import { load, options, read, root, script, themes } from '../lib/archive.mjs'
 import { stageBuild } from '../lib/output.mjs'
 import { build } from '../site/build.mjs'
 import { auditHTML, measured } from '../book/audit.mjs'
@@ -25,11 +25,13 @@ const mode = path => statSync(file(path)).mode & 0o777
 test('the package, CLI and showcase advertise one version and document unlinked GEDCOM exports', () => {
   const read = name => readFileSync(join(root, name), 'utf8')
   const { version } = JSON.parse(read('package.json'))
-  expect(version).toBe('0.2.5')
+  expect(version).toBe('0.2.6')
   expect(read('cmd/heirloom/main.go')).toContain(`heirloom v${version}`)
   for (const page of ['index', 'attribution']) expect(read(`docs-site/${page}.html`)).toContain(`Family Heirloom Kit · ${version}`)
   expect(read('README.md')).toContain('unlinked people and separate branches')
   expect(read('README.md')).not.toContain('requires one connected family')
+  expect(read('README.md')).toContain('heirloom eject worker')
+  expect(read('README.md')).toContain('umask 077\nmkdir -p private\nbun importers/from-gedcom.mjs')
   expect(read('docs/ARCHIVE-PLAYBOOK.md')).toContain('../README.md#work-together')
   for (const name of ['README.md', 'project/README.md']) expect(read(name)).toContain('\n## Work together\n')
 })
@@ -43,6 +45,18 @@ test('all raw archive entry points reject duplicate keys before a last value can
     expect(result.exitCode).not.toBe(0)
     expect(result.stdout).toBeEmpty()
     expect(result.stderr.toString()).toContain('Duplicate JSON object key')
+  }
+})
+
+test('archive entry points reject NULs without printing a partial edition', () => {
+  const input = file('archive.json')
+  writeFileSync(input, String.raw`{"title":"House","people":[{"id":"a","name":"Sam\u0000ple","living":false}]}`)
+  expect(() => load({ input })).toThrow('NUL in JSON string')
+  for (const gate of ['redact', 'gedcom']) {
+    const result = Bun.spawnSync([process.execPath, join(root, `gates/${gate}.mjs`), input])
+    expect(result.exitCode).not.toBe(0)
+    expect(result.stdout).toBeEmpty()
+    expect(result.stderr.toString()).toContain('NUL in JSON string')
   }
 })
 
@@ -218,14 +232,16 @@ test('manifest checks quoted, unquoted and entity-encoded HTML links in UTF-8 pa
 })
 
 test('manifest balances Markdown destinations and checks every local srcset candidate', () => {
-  for (const name of ['scan(1).jpg', 'scan((2)).jpg', 'original.jpg']) writeFileSync(file(name), name)
+  for (const name of ['scan(1).jpg', 'scan((2)).jpg', 'original.jpg', 'frame 1.pdf']) writeFileSync(file(name), name)
   for (const good of ['[a](scan(1).jpg)[b](scan((2)).jpg "title")', '[x](<scan(1).jpg>)',
+    '[scan]: <frame 1.pdf>', '[scan]: <frame 1.pdf#page=3> "title"', '[scan]: <scan((2)).jpg>',
     '<source SRCSET="scan(1).jpg 1x, scan((2)).jpg 2x">', '<img srcset="original.jpg, scan&#40\x3b1&#41\x3b.jpg 2x">',
     '<img srcset="data:image/png\x3bbase64,YQ== 1x, original.jpg 2x">']) {
     writeFileSync(file('log.md'), good)
-    expect(verifyWave(dir, true)).toHaveLength(4)
+    expect(verifyWave(dir, true)).toHaveLength(5)
   }
   for (const bad of ['[a](scan(1).jpg)[b](scan(1).jpg(missing))', '<source srcset="original.jpg 1x, missing.jpg 2x">',
+    '[scan]: <missing 1.pdf>', '[scan]: <../frame 1.pdf>', '[scan]: <%2Fframe 1.pdf>',
     '<img srcset="missing.jpg 20w, original.jpg 40w">', '<img srcset=../outside.jpg>',
     '<img srcset="data:image/png\x3bbase64,YQ==, missing.jpg 2x">']) {
     writeFileSync(file('log.md'), bad)
@@ -261,6 +277,29 @@ test('GEDCOM CLI rejects invalid UTF-8 instead of importing a replacement charac
   const invalid = run(Buffer.from([0xff]))
   expect(invalid.exitCode).not.toBe(0)
   expect(invalid.stdout).toBeEmpty()
+})
+
+test('both importers write JSON only and restrict redirected draft permissions', () => {
+  writeFileSync(file('source.ged'), '0 HEAD\n1 GEDC\n2 VERS 5.5.1\n0 @A@ INDI\n1 NAME Sample\n1 DEAT Y\n0 TRLR\n')
+  writeFileSync(file('a.md'), '---\nname: Sample\nliving: false\n---\n')
+  for (const [kind, input] of [['gedcom', file('source.ged')], ['vault', dir]]) {
+    const args = [process.execPath, join(root, `importers/from-${kind}.mjs`), input]
+    const piped = Bun.spawnSync(args)
+    expect(piped.exitCode).toBe(0)
+    expect(piped.stderr).toBeEmpty()
+    expect(JSON.parse(piped.stdout).people[0].name).toBe('Sample')
+    const fd = fs.openSync(file('draft.json'), 'w', 0o644)
+    try {
+      fs.fchmodSync(fd, 0o644)
+      const result = Bun.spawnSync(args, { stdout: fd })
+      expect(result.exitCode).toBe(0)
+      expect(result.stderr).toBeEmpty()
+    } finally {
+      fs.closeSync(fd)
+    }
+    expect(mode('draft.json')).toBe(0o600)
+    expect(text('draft.json')).toBe(piped.stdout.toString())
+  }
 })
 
 test('vault preserves private aliases and uses lexical filename order', () => {
@@ -354,6 +393,52 @@ test('vendor license years and image encodings do not mask genuine narrative or 
   ]) expect(() => checkHTML(change, source, data)).toThrow()
 })
 
+test('checkout edits cannot become their own vendor digest or skip first-party script checks', async () => {
+  const source = { people: [], privateTerms: ['Private fixture'] }
+  const vendor = ['site/vendor/three.min.js', 'site/vendor/three.LICENSE', 'site/vendor/land.js']
+  const firstParty = ['site/intake.js', 'site/viewer.js', 'site/globe.js', 'site/worker/_worker.js', 'atlas/atlas.js', 'book/measure.js']
+  for (const path of vendor) expect(script(source, path)).toBe(read(path))
+  for (const name of ['lib', 'gates', 'site/vendor', 'site/worker', 'atlas', 'book']) mkdirSync(file(name), { recursive: true })
+  for (const path of ['archive.schema.json', 'lib/vendor.json', 'lib/archive.mjs', 'lib/output.mjs', 'gates/redact.mjs', 'gates/exif-strip.mjs']) {
+    fs.copyFileSync(join(root, path), file(path))
+  }
+  for (const path of [...vendor, ...firstParty]) writeFileSync(file(path), read(path) + '\n// Private fixture')
+  const checkout = await import(file('lib/archive.mjs'))
+  const cwd = process.cwd()
+  try {
+    process.chdir(dir)
+    for (const path of vendor) expect(() => { checkout.script(source, path) }).toThrow(/vendor digest/)
+    for (const path of firstParty) expect(() => { checkout.script(source, path) }).toThrow(/Private text/)
+  } finally {
+    process.chdir(cwd)
+  }
+})
+
+test('public book and viewer use dense IDs and all entry templates receive escaped quotes', async () => {
+  writeFileSync(file('archive.json'), JSON.stringify({ title: 'House', people: [
+    { id: 'h', name: 'Withheld', living: true },
+    { id: 'a', name: 'First', living: false, quote: 'Opening' },
+    { id: 'x', name: 'Restricted', living: false, private: true },
+    { id: 'b', name: 'Second', living: false, quote: { en: 'Later & more' }, parents: ['a', 'x'] }
+  ] }))
+  mkdirSync(file('book'))
+  writeFileSync(file('book/entry.html'), '<p id="{{.ID}}">{{.Name}}: {{.Quote}}</p>')
+  const cwd = process.cwd()
+  try {
+    process.chdir(dir)
+    await build(options(['--input', 'archive.json', '--out', 'dist']))
+  } finally {
+    process.chdir(cwd)
+  }
+  expect(text('dist/book.html')).toContain('id="p1"')
+  expect(text('dist/book.html')).toContain('Opening')
+  expect(text('dist/book.html')).toContain('<p id="p2">Second: Later &amp\x3b more</p>')
+  const viewer = name => JSON.parse(text(`dist/${name}.html`).match(/id="archive">([\s\S]+?)<\/script>/)[1])
+  expect(viewer('index').people.map(p => p.id)).toEqual(['p1', 'p2'])
+  expect(viewer('index').people[1].parents).toEqual(['p1'])
+  expect(viewer('full').people.map(p => p.id)).toEqual(['p3', 'p1', 'p4', 'p2'])
+})
+
 test('standalone book and atlas builds use private modes and drop only stale book PDFs', async () => {
   const config = options(['--out', dir])
   chmodSync(dir, 0o755)
@@ -395,6 +480,26 @@ test('Bun holds a private project lock through staging, releases it on error and
   }
 })
 
+test('all builds acquire the project lock before reading archive or plate data', async () => {
+  const out = file('dist')
+  const input = file('archive.json')
+  const config = options(['--input', input, '--out', out])
+  for (const builder of [build, buildBook, buildAtlas]) {
+    await stageBuild(out, async () => {
+      await expect(builder(config)).rejects.toThrow(/project lock/)
+      writeFileSync(input, JSON.stringify({ title: 'House', people: [{ id: 'a', name: 'Public', living: false }],
+        plates: [{ file: 'missing.png', caption: 'Photo', approved: true }] }))
+      await expect(builder(config)).rejects.toThrow(/project lock/)
+    })
+    await expect(builder(config)).rejects.toThrow(/regular file/)
+    rmSync(input)
+  }
+  writeFileSync(input, JSON.stringify({ title: 'House', people: [{ id: 'a', name: 'Public', living: false }] }))
+  await build(config)
+  expect(text('dist/book.html')).toContain('House')
+  expect(text('dist/atlas.html')).toContain('House')
+})
+
 test('print page and heading budgets count Unicode code points, not UTF-16 units', () => {
   const audit = (title, body) => auditHTML(`@page { size: letter } @page { margin: 0 }
     .sheet { break-after: page } height: 11in width: 8.5in
@@ -402,6 +507,15 @@ test('print page and heading budgets count Unicode code points, not UTF-16 units
   expect(audit(120, 1830)).toBe(1)
   expect(() => audit(121, 0)).toThrow(/budget/)
   expect(() => audit(120, 1831)).toThrow(/budget/)
+  for (const char of ['&amp\x3b', '&#x20BB7\x3b', '𠮷']) {
+    const title = char.repeat(60) + `<em>${char.repeat(60)}</em>`
+    const decoded = (text, body) => auditHTML(`@page { size: letter } @page { margin: 0 }
+      .sheet { break-after: page } height: 11in width: 8.5in
+      <article class="sheet"><h2 class="title">${text}</h2>${char.repeat(body)}</article>`)
+    expect(decoded(title, 1830)).toBe(1)
+    expect(() => decoded(title + char, 0)).toThrow(/budget/)
+    expect(() => decoded(title, 1831)).toThrow(/budget/)
+  }
 })
 
 test('atlas coordinates stay in fixed decimal notation', async () => {

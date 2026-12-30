@@ -27,7 +27,7 @@ type row struct {
 	Bytes  int    `json:"bytes"`
 }
 
-var refs = regexp.MustCompile(`(?im)^\s*\[[^]]+\]:\s*(\S+)|\b(src|href|srcset)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+))`)
+var refs = regexp.MustCompile(`(?im)^\s*\[[^]]+\]:\s*(<[^<>\r\n]*>|\S+)|\b(src|href|srcset)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+))`)
 var markdown = regexp.MustCompile(`\]\(\s*`)
 var remote = regexp.MustCompile(`(?i)^(https?:|mailto:|data:)`)
 
@@ -84,7 +84,7 @@ func links(name string, data []byte, paths map[string]bool) error {
 	}
 	for _, m := range refs.FindAllStringSubmatch(text, -1) {
 		if m[1] != "" {
-			urls = append(urls, m[1])
+			urls = append(urls, destination(m[1]))
 			continue
 		}
 		value := strings.TrimSpace(html.UnescapeString(strings.Join(m[3:], "")))

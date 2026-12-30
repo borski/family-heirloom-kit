@@ -73,7 +73,8 @@ test('HSTS covers assets, authentication failures and upload responses', async (
 
 test('full tree, clean URL and GEDCOM require explicit exposure even after authentication', async () => {
   const { send, env, auth, assets } = fixture()
-  for (const path of ['/full.html', '/full', '/full/', '/%66ull.html', '/family.ged', '/family.ged?download=1']) {
+  for (const path of ['/full.html', '/full', '/full/', '/%66ull.html', '/family.ged', '/family.ged?download=1',
+    '/nested%5Cfull', '/nested%5Cfull.html', '/nested%5cfamily.ged', '/family.ged%5C', '/nested%5CFULL.HTML%5C/']) {
     for (const method of ['HEAD', 'GET']) expect((await send(path, { headers: auth, method })).status).toBe(404)
   }
   env.EXPOSE_FULL_TREE = true

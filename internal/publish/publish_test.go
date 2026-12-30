@@ -30,6 +30,44 @@ func TestInstallBuildRemovesLatePDF(t *testing.T) {
 	}
 }
 
+func TestBundleRequiresPinnedVendorsAndChecksFirstPartyScripts(t *testing.T) {
+	l, err := assets.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	r := renderer{Loader: l}
+	a, err := archive.Read([]byte(`{"title":"House","people":[{"id":"a","name":"Public","living":false}],
+		"privateTerms":["shortestPath","EXPOSE_FULL_TREE","2010","2023"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"viewer.js", "_worker.js"} {
+		if _, err := r.bundle(a, name); err == nil || !strings.Contains(err.Error(), "private text") {
+			t.Fatal("skipped embedded first-party script", name, err)
+		}
+	}
+	for _, name := range []string{"globe.js", "atlas.js"} {
+		if _, err := r.bundle(a, name); err != nil {
+			t.Fatal("rejected unmodified vendor bytes", err)
+		}
+	}
+	for path := range vendorDigests {
+		if err := l.Eject(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := l.WriteFile(path, []byte("changed"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.bundle(a, "globe.js"); err == nil || !strings.Contains(err.Error(), "vendor digest") {
+			t.Fatal("accepted modified vendor bytes", path, err)
+		}
+		if err := l.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestViewerIslandPreservesAttributesAndRejectsDuplicateIDs(t *testing.T) {
 	a, err := archive.Read([]byte(`{"title":"Test","people":[{"id":"a","name":"Demo Finch","living":true}]}`))
 	if err != nil {
@@ -87,6 +125,28 @@ func TestVisibleHTMLPrivacy(t *testing.T) {
 	}
 }
 
+func TestVisibleBlockBoundariesAndInlineNames(t *testing.T) {
+	a, err := archive.Read([]byte(`{"title":"Test","people":[{"id":"a","name":"Zoe","living":true}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, markup := range []string{
+		`<p>Log</p><p>Z<em>oe</em></p>`, `Log<div>Z<span>oe</span></div>End`,
+		`<header>Log</header>Z<strong>oe</strong><footer>End</footer>`,
+		`Log<br>Z<a>o</a>e<hr>End`, `<ul><li>Log</li><li>Z<i>oe</i></li><li>End</li></ul>`,
+		`<table><tr><th>Log</th><td>Z<mark>oe</mark></td><td>End</td></tr></table>`,
+		`<title>Log</title>Z<small>o</small><sup>e</sup><pre>End</pre>`,
+		`<blockquote>Log</blockquote>Z<code>o</code><sub>e</sub><aside>End</aside>`,
+	} {
+		if err := checkText(a, "atlas.html", []byte(markup)); err == nil || !strings.Contains(err.Error(), "private text") {
+			t.Fatal("missed a short name at a block boundary", markup, err)
+		}
+	}
+	if err := checkText(a, "atlas.html", []byte(`<p>Log<span>Z<b>oe</b></span>End</p>`)); err != nil {
+		t.Fatal("treated inline markup as a word boundary", err)
+	}
+}
+
 func TestInlineImagesMustComeFromApprovedPlates(t *testing.T) {
 	const url = "data:image/png\x3bbase64,"
 	a, err := archive.Read([]byte(`{"title":"Test","people":[{"id":"a","name":"Sample","living":true,"born":2023}]}`))
@@ -109,7 +169,7 @@ func TestInlineImagesMustComeFromApprovedPlates(t *testing.T) {
 		}
 	}
 	for _, attr := range []string{"src", "HREF", "xlink:href", "srcset", "poster", "background", "style"} {
-		for _, sep := range []string{"\t", "\r", "\n", "&#9\x3b", "&Tab\x3b", "&NewLine\x3b"} {
+		for _, sep := range []string{" ", "\t", "\r", "\n", "\f", " \t \f", "&#32\x3b", "&#9\x3b", "&Tab\x3b", "&NewLine\x3b"} {
 			tag := `<image ` + attr + `="data:` + sep + `image/png` + "\x3bbase64,YQ==\">"
 			if err := checkText(a, "atlas.html", []byte(tag)); err == nil || !strings.Contains(err.Error(), "unapproved inline image") {
 				t.Fatalf("missed URL control %q in %s: %v", sep, attr, err)
@@ -117,6 +177,8 @@ func TestInlineImagesMustComeFromApprovedPlates(t *testing.T) {
 		}
 	}
 	for _, css := range []string{`url(d\61 ta:image/png;base64,YQ==)`, `url(data\:\69mage/png;base64,YQ==)`,
+		`url(d\61 ta\3a \20 image/png\x3bbase64,YQ==)`, `url('data: image/png,YQ==')`,
+		`url(DATA : prefix IMAGE/PNG,YQ==)`, `url(d\61 ta: i\20 mage/png,YQ==)`,
 		`url(\000064ata:im\61 ge/png;base64,YQ==)`, "url(da\\\nta:i\tmage/png;base64,YQ==)"} {
 		for _, tag := range []string{`<style>b{background:` + css + `}</style>`, `<i style="background:` + css + `"></i>`} {
 			if err := checkText(a, "atlas.html", []byte(tag)); err == nil || !strings.Contains(err.Error(), "unapproved inline image") {
@@ -130,6 +192,32 @@ func TestInlineImagesMustComeFromApprovedPlates(t *testing.T) {
 	}
 	if err := checkText(a, "index.html", []byte(viewer+`YQ=="}</script>`)); err == nil {
 		t.Fatal("unreviewed JSON image passed")
+	}
+	for _, scheme := range []string{"data: ", "data \f: ", "DATA: prefix ", "da\tta: "} {
+		tag := `<img src="` + scheme + `image/png,YQ==">`
+		if err := checkText(a, "atlas.html", []byte(tag)); err == nil {
+			t.Fatal("missed data URL", tag)
+		}
+	}
+	if err := checkText(a, "full.html", []byte(`<script id=archive type="application/json">{"src":"data: image/png,YQ=="}</script>`)); err == nil {
+		t.Fatal("missed whitespace in JSON image URL")
+	}
+}
+
+func TestPrintBudgetsUseDecodedHeadingText(t *testing.T) {
+	const prefix = `@page { size: letter } @page { margin: 0 } .sheet { break-after: page } height: 11in width: 8.5in
+		<article class="sheet"><h2 class="title">`
+	audit := func(title, body string) error {
+		return auditHTML([]byte(prefix+title+"</h2>"+body+"</article>"), 1)
+	}
+	for _, char := range []string{"&amp\x3b", "&#x20BB7\x3b", "𠮷"} {
+		title := strings.Repeat(char, 60) + "<em>" + strings.Repeat(char, 60) + "</em>"
+		if err := audit(title, strings.Repeat(char, 1830)); err != nil {
+			t.Fatal("rejected 120 visible characters", err)
+		}
+		if audit(title+char, "") == nil || audit(title, strings.Repeat(char, 1831)) == nil {
+			t.Fatal("missed excess heading or page text")
+		}
 	}
 }
 

@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { decodeEntities } from '../gates/redact.mjs'
 
 export function auditHTML(html) {
   if (/data-checked\s*=/i.test(html)) throw new Error('Book must not contain a preset layout result')
@@ -11,9 +12,10 @@ export function auditHTML(html) {
     !html.includes('width: 8.5in') || !html.includes('@page { margin: 0 }')) {
     throw new Error('Missing US Letter page geometry or breaks')
   }
+  const length = fragment => [...decodeEntities(fragment.replace(/<[^>]*>/g, ''))].length
   for (const [i, [, sheet]] of sheets.entries()) {
-    const plain = sheet.replace(/<[^>]*>/g, '').replace(/&[^&\s]{1,7}\x3b/g, ' ')
-    if ([...plain].length > 1950 || /<h[12]>[^<]{121}/u.test(sheet) || /<img(?! src="data:image\/)/.test(sheet)) {
+    const headings = [...sheet.matchAll(/<h[12]\b[^>]*>(.*?)<\/h[12]\s*>/gis)]
+    if (length(sheet) > 1950 || headings.some(([, text]) => length(text) > 120) || /<img(?! src="data:image\/)/.test(sheet)) {
       throw new Error(`Page ${i + 1} exceeds the print budget or uses an external plate`)
     }
   }

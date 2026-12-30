@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs'
 import { join, basename } from 'node:path'
 import { validate } from '../lib/archive.mjs'
+import { writeDraft } from '../lib/output.mjs'
 
 function* notes(dir) {
   for (const item of readdirSync(dir, { withFileTypes: true }).sort((a, b) => Buffer.compare(Buffer.from(a.name), Buffer.from(b.name)))) {
@@ -61,4 +62,4 @@ export function fromVault(dir) {
   return validate({ title: 'Family archive', people })
 }
 
-if (import.meta.main) console.log(JSON.stringify(fromVault(Bun.argv[2]), null, 2))
+if (import.meta.main) writeDraft(fromVault(Bun.argv[2]))

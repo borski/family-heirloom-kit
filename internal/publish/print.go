@@ -24,7 +24,7 @@ import (
 
 var sheet = regexp.MustCompile(`(?s)<article class="sheet">(.*?)</article>`)
 var tags = regexp.MustCompile(`<[^>]*>`)
-var heading = regexp.MustCompile(`<h[12]>[^<]{121}`)
+var heading = regexp.MustCompile(`(?is)<h[12]\b[^>]*>(.*?)</h[12]\s*>`)
 var image = regexp.MustCompile(`<img\b[^>]*>`)
 var preset = regexp.MustCompile(`(?i)data-checked\s*=`)
 var measuredBody = regexp.MustCompile(`<body\b[^>]*\sdata-checked="([0-9]+)"`)
@@ -39,10 +39,17 @@ func auditHTML(data []byte, expected int) error {
 		!bytes.Contains(data, []byte("width: 8.5in")) || !bytes.Contains(data, []byte("@page { margin: 0 }")) {
 		return errors.New("missing US Letter geometry, page or page break")
 	}
+	length := func(fragment []byte) int {
+		return utf8.RuneCountInString(html.UnescapeString(tags.ReplaceAllString(string(fragment), "")))
+	}
 	for i, p := range pages {
-		plain := html.UnescapeString(tags.ReplaceAllString(string(p[1]), ""))
-		if utf8.RuneCountInString(plain) > 1950 || heading.Match(p[1]) {
+		if length(p[1]) > 1950 {
 			return fmt.Errorf("page %d exceeds the print budget", i+1)
+		}
+		for _, h := range heading.FindAllSubmatch(p[1], -1) {
+			if length(h[1]) > 120 {
+				return fmt.Errorf("heading on page %d exceeds the print budget", i+1)
+			}
 		}
 		for _, img := range image.FindAll(p[1], -1) {
 			if !bytes.HasPrefix(img, []byte(`<img src="data:image/`)) {

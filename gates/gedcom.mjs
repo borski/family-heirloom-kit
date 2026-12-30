@@ -42,7 +42,7 @@ function render(source) {
   }
   const rows = [...header]
   for (const p of byId.values()) {
-    if (/[\x00-\x1f@/]/.test(p.name) || [...p.name].length > 120) throw new Error('Unsafe GEDCOM name')
+    if (/[\x00-\x1f\x7f-\x9f\u2028\u2029@/]/.test(p.name) || [...p.name].length > 120) throw new Error('Unsafe GEDCOM name')
     const name = p.living ? p.name : p.name.trim().replace(/ ([^ ]+)$/, ' /$1/')
     rows.push(`0 ${p.ref} INDI`, `1 NAME ${name}`, `1 SEX ${p.sex}`)
     if (!p.living) {

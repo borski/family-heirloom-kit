@@ -29,6 +29,7 @@ type memorial struct {
 var language = regexp.MustCompile(`^[a-z]{2,3}(-[a-zA-Z0-9]{2,8})*$`)
 
 func readMemorial(data []byte, lang string) (archive.Archive, memorial, error) {
+	// Reject duplicate keys and NULs in every edition, even unselected ones.
 	if err := archive.CheckJSONKeys(data); err != nil {
 		return archive.Archive{}, memorial{}, err
 	}

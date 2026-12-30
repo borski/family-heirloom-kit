@@ -41,9 +41,9 @@ function* candidates(text) {
 
 function* references(text) {
   for (const m of text.matchAll(/\]\(\s*/g)) yield destination(text.slice(m.index + m[0].length))
-  const refs = /^\s*\[[^\]]+\]:\s*(\S+)|\b(src|href|srcset)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+))/gim
+  const refs = /^\s*\[[^\]]+\]:\s*(<[^<>\r\n]*>|\S+)|\b(src|href|srcset)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+))/gim
   for (const match of text.matchAll(refs)) {
-    if (match[1]) yield match[1]
+    if (match[1]) yield destination(match[1])
     else {
       const value = decodeEntities(match[3] ?? match[4] ?? match[5]).trim()
       if (match[2].toLowerCase() === 'srcset') yield* candidates(value)

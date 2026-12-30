@@ -25,7 +25,7 @@ const usage = `Usage: heirloom COMMAND
   version | --version
   init [DIR]
   dossier init DIR | dossier build [--theme=vilna-press|nordic-clay|classic-folio] [--lang=en|es]
-  eject TARGET
+  eject TARGET (site, worker, book, atlas, dossier, templates or a file path)
   auth login SITE-OR-URL | auth import FILE | auth status
   import gedcom FILE | import vault DIR
   verify [DIR] [--strip] [--write] [--voice=chronicle|personal]
@@ -47,7 +47,7 @@ func run(args []string, out io.Writer) error {
 	cmd, args := args[0], args[1:]
 	switch cmd {
 	case "version", "--version":
-		_, err := fmt.Fprintln(out, "heirloom v0.2.5")
+		_, err := fmt.Fprintln(out, "heirloom v0.2.6")
 		return err
 	case "dossier":
 		if len(args) == 2 && args[0] == "init" {

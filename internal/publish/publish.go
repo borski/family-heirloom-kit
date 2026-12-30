@@ -94,9 +94,8 @@ func images(a archive.Archive, dir string, verify, strip bool) ([]string, error)
 	return src, errors.Join(issues...)
 }
 
-var imageURL = regexp.MustCompile(`(?i)data:image/`)
+var imageURL = regexp.MustCompile(archive.ImageURLPattern)
 var tagAttribute = regexp.MustCompile(`[\s/]([^\s"'<>/=]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]*))?`)
-var urlControls = strings.NewReplacer("\t", "", "\r", "", "\n", "")
 var ambiguousEntity = regexp.MustCompile(`&&[a-zA-Z][a-zA-Z0-9]*\x3b`)
 var cssEscape = regexp.MustCompile(`\\(?:[0-9a-fA-F]{1,6}(?:\r\n|[\t\r\n\f ])?|\r\n?|[\n\f]|.)`)
 
@@ -114,8 +113,8 @@ func checkCSS(a archive.Archive, text string, approved map[string]bool) error {
 		}
 		return value
 	})
-	if strings.ContainsAny(decoded, "\t\r\n") {
-		if _, err := withoutPixels([]byte(urlControls.Replace(decoded)), approved); err != nil {
+	if strings.ContainsAny(decoded, " \t\r\n\f") {
+		if _, err := withoutPixels([]byte(archive.StripURLWhitespace(decoded)), approved); err != nil {
 			return err
 		}
 	}
@@ -132,18 +131,13 @@ func withoutPixels(data []byte, approved map[string]bool) ([]byte, error) {
 	var compact bytes.Buffer
 	invalid := errors.New("unapproved inline image")
 	for {
-		start := bytes.Index(data, []byte("data:image/"))
-		if start < 0 {
-			start = len(data)
-		}
-		if imageURL.Match(data[:start]) {
-			return nil, invalid
-		}
-		compact.Write(data[:start])
-		if start == len(data) {
+		match := imageURL.FindIndex(data)
+		if match == nil {
+			compact.Write(data)
 			return compact.Bytes(), nil
 		}
-		data = data[start:]
+		compact.Write(data[:match[0]])
+		data = data[match[0]:]
 		end := bytes.IndexAny(data, `"'<>`+"`)")
 		if end < 0 {
 			end = len(data)
@@ -226,15 +220,27 @@ func checkMarkup(a archive.Archive, data []byte, approved map[string]bool) error
 		return err
 	}
 	var visible strings.Builder
-	for node := range doc.Descendants() {
+	var boundary bool
+	var visit func(*htmltoken.Node) error
+	visit = func(node *htmltoken.Node) error {
+		block := false
 		switch node.Type {
 		case htmltoken.TextNode:
-			switch node.Parent.Data {
-			case "script", "style":
-				continue
+			if node.Parent.Data == "script" || node.Parent.Data == "style" {
+				return nil
 			}
+			if boundary && visible.Len() > 0 {
+				visible.WriteByte('\n')
+			}
+			boundary = false
 			visible.WriteString(node.Data)
 		case htmltoken.ElementNode:
+			switch node.Data {
+			case "p", "div", "li", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6",
+				"section", "article", "header", "footer", "nav", "aside", "main", "figure", "figcaption",
+				"blockquote", "tr", "td", "th", "dt", "dd", "br", "hr", "title", "pre", "table":
+				block, boundary = true, true
+			}
 			if node.Data == "style" {
 				var css strings.Builder
 				for child := range node.Descendants() {
@@ -255,13 +261,25 @@ func checkMarkup(a archive.Archive, data []byte, approved map[string]bool) error
 						return err
 					}
 				case "src", "href", "xlink:href", "srcset", "poster", "background":
-					url := urlControls.Replace(attr.Val)
+					url := archive.StripURLWhitespace(attr.Val)
 					if imageURL.MatchString(url) && !approved[url] {
 						return errors.New("unapproved inline image")
 					}
 				}
 			}
 		}
+		for child := range node.ChildNodes() {
+			if err := visit(child); err != nil {
+				return err
+			}
+		}
+		if block {
+			boundary = true
+		}
+		return nil
+	}
+	if err := visit(doc); err != nil {
+		return err
 	}
 	// Also inspect the original markup, including comments and attributes
 	// the tree builder discards. Don't expand HTML entities in JS or CSS.
@@ -345,6 +363,18 @@ var scripts = map[string][]string{
 	"_worker.js": {"site/worker/_worker.js"},
 }
 
+var vendorDigests = func() map[string]string {
+	data, err := kit.Defaults.ReadFile("lib/vendor.json")
+	if err != nil {
+		panic(err)
+	}
+	var digests map[string]string
+	if err := json.Unmarshal(data, &digests); err != nil {
+		panic(err)
+	}
+	return digests
+}()
+
 func (r renderer) bundle(a archive.Archive, name string) ([]byte, error) {
 	var js bytes.Buffer
 	for _, source := range scripts[name] {
@@ -352,16 +382,14 @@ func (r renderer) bundle(a archive.Archive, name string) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		// Embedded code and vendor notices contain no archive data. Still
-		// check any local changes and verify the complete bundle on disk.
-		original, err := kit.Defaults.ReadFile(source)
-		if err != nil {
-			return nil, err
-		}
-		if !bytes.Equal(data, original) {
-			if err := a.Check(string(data)); err != nil {
-				return nil, err
+		// Only unchanged vendor code and notices are exempt. First-party
+		// scripts can be edited in the checkout before compiling the CLI.
+		if strings.HasPrefix(source, "site/vendor/") {
+			if fmt.Sprintf("%x", sha256.Sum256(data)) != vendorDigests[source] {
+				return nil, fmt.Errorf("unexpected vendor digest for %s", source)
 			}
+		} else if err := a.Check(string(data)); err != nil {
+			return nil, err
 		}
 		if strings.HasSuffix(source, ".LICENSE") {
 			fmt.Fprintf(&js, "/*\n%s*/\n", data)

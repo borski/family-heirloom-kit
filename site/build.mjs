@@ -27,7 +27,11 @@ function viewerJSON({ title, plates, places, chapters }, people) {
   }).replace(/[<>&\u2028\u2029]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
 }
 
-export async function build(config) {
+export function build(config) {
+  return stageBuild(config.out, stage => writeSite(config, stage))
+}
+
+async function writeSite(config, stage) {
   const loaded = load(config)
   const { archive, source } = loaded
   const gedcom = exportGedcom(source)
@@ -48,21 +52,19 @@ export async function build(config) {
       return { ...p, parents, parentEvidence: parents.length ? p.parentEvidence : undefined }
     })
   const html = viewer(archive.people)
-  await stageBuild(config.out, async stage => {
-    const staged = { ...config, out: stage }
-    await buildBook(staged, loaded)
-    await buildAtlas(staged, loaded)
-    await Bun.write(join(stage, 'index.html'), html)
-    await Bun.write(join(stage, 'full.html'), full)
-    await Bun.write(join(stage, 'family.ged'), gedcom)
-    const bundle = paths => paths.map(path => script(source, path) + '\n').join('')
-    const viewerJS = bundle(['site/intake.js', 'site/viewer.js'])
-    await Bun.write(join(stage, 'viewer.js'), viewerJS)
-    const globe = `/*\n${script(source, 'site/vendor/three.LICENSE')}*/\n` +
-      bundle(['site/vendor/three.min.js', 'site/vendor/land.js', 'site/globe.js'])
-    await Bun.write(join(stage, 'globe.js'), globe)
-    await Bun.write(join(stage, '_worker.js'), script(source, 'site/worker/_worker.js'))
-  })
+  const staged = { ...config, out: stage }
+  await buildBook(staged, loaded)
+  await buildAtlas(staged, loaded)
+  await Bun.write(join(stage, 'index.html'), html)
+  await Bun.write(join(stage, 'full.html'), full)
+  await Bun.write(join(stage, 'family.ged'), gedcom)
+  const bundle = paths => paths.map(path => script(source, path) + '\n').join('')
+  const viewerJS = bundle(['site/intake.js', 'site/viewer.js'])
+  await Bun.write(join(stage, 'viewer.js'), viewerJS)
+  const globe = `/*\n${script(source, 'site/vendor/three.LICENSE')}*/\n` +
+    bundle(['site/vendor/three.min.js', 'site/vendor/land.js', 'site/globe.js'])
+  await Bun.write(join(stage, 'globe.js'), globe)
+  await Bun.write(join(stage, '_worker.js'), script(source, 'site/worker/_worker.js'))
 }
 
 if (import.meta.main) {

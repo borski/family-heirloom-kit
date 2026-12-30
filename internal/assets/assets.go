@@ -55,7 +55,13 @@ func (l Loader) Eject(target string) error {
 	}
 	files := map[string][]byte{}
 	for _, subtree := range targets {
+		if subtree == "worker" {
+			subtree = "site/worker/_worker.js"
+		}
 		err := fs.WalkDir(kit.Defaults, subtree, func(name string, entry fs.DirEntry, err error) error {
+			if subtree == "site" && name == "site/worker" {
+				return fs.SkipDir
+			}
 			if err != nil || entry.IsDir() {
 				return err
 			}

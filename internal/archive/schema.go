@@ -43,17 +43,21 @@ var schema = func() rule {
 
 type object = map[string]any
 
-// CheckJSONKeys runs before unmarshaling. A map or struct has already lost
-// earlier values of a repeated key, including escaped spellings of that key.
+// CheckJSONKeys checks decoded strings before unmarshaling. A map or struct
+// loses repeated keys, and HTML can drop NULs that split a private term.
 func CheckJSONKeys(data []byte) error {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	invalid := errors.New("invalid JSON")
+	nul := errors.New("NUL in JSON string")
 	var value func() error
 	value = func() error {
 		token, err := dec.Token()
 		if err != nil {
 			return invalid
+		}
+		if s, ok := token.(string); ok && strings.ContainsRune(s, 0) {
+			return nul
 		}
 		if token != json.Delim('{') && token != json.Delim('[') {
 			return nil
@@ -65,6 +69,9 @@ func CheckJSONKeys(data []byte) error {
 				name, ok := key.(string)
 				if err != nil || !ok {
 					return invalid
+				}
+				if strings.ContainsRune(name, 0) {
+					return nul
 				}
 				// encoding/json also matches struct fields case-insensitively.
 				name = strings.ToUpper(name)

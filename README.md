@@ -155,6 +155,11 @@ file the binary tries `templates/book/person.html` first, then
 applies to site, atlas and theme assets. Treat local HTML, JS, CSS and the
 Worker as executable code. Review them before building a private edition.
 
+Neither `heirloom eject site` nor `heirloom eject templates` copies the
+authentication Worker. Use `heirloom eject worker` only to customize the
+gate. A local `site/worker/_worker.js` or `templates/site/worker/_worker.js`
+overrides security updates in the binary. Remove old copies you don't need.
+
 ## Use Bun from a checkout
 
 [Bun](https://bun.sh/) runs the original scripts directly. No package install.
@@ -184,9 +189,11 @@ heirloom import gedcom ../records/tree.ged
 heirloom import vault ../records/notes
 ```
 
-The Bun alternatives write a **private** draft to standard output:
+The Bun alternatives write a **private** draft to standard output. Set
+the shell's permissions before redirecting and pick a new filename:
 
 ```sh
+umask 077
 mkdir -p private
 bun importers/from-gedcom.mjs private/tree.ged > private/tree.json
 bun importers/from-vault.mjs private/notes > private/notes.json
@@ -197,8 +204,8 @@ subset. It reads individual names, sex, birth and death years, parent and partne
 from family records. It treats a person as living unless it finds `DEAT Y` or
 a death with an exact year or valid calendar date. Repeated `DEAT` tags
 keep the person private for review. Check dates and alternate parents by hand.
-`RESN confidential`, `locked` and `privacy` keep details private even after
-death. Alternate names and nicknames go into `aliases`.
+Any nonempty `RESN` value except `none` keeps the affected details private
+even after death. Alternate names and nicknames go into `aliases`.
 It preserves the pair in a two-partner family even without children. That
 link doesn't prove a marriage. It doesn't import marriage events, notes,
 citations or media.

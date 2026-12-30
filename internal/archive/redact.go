@@ -284,7 +284,15 @@ func (a Archive) ApprovedImages() map[string]bool {
 	return approved
 }
 
-var imageURL = regexp.MustCompile(`(?i)data:image/`)
+// ImageURLPattern finds the scheme even with whitespace or other text
+// before the media type. Only complete approved URLs may skip the scan.
+const ImageURLPattern = `(?i)data[ \t\r\n\f]*:[^"'>)]*?image/`
+
+var imageURL = regexp.MustCompile(ImageURLPattern)
+var urlWhitespace = strings.NewReplacer(" ", "", "\t", "", "\r", "", "\n", "", "\f", "")
+
+// StripURLWhitespace handles ASCII whitespace in decoded image URLs.
+func StripURLWhitespace(text string) string { return urlWhitespace.Replace(text) }
 
 // CheckJSON looks inside escaped strings and keys as well as anonymous
 // records. A plain substring search of serialized JSON misses both cases.
@@ -298,7 +306,7 @@ func (a Archive) CheckJSON(data []byte, full bool) error {
 	check = func(v any) error {
 		switch item := v.(type) {
 		case string:
-			if imageURL.MatchString(item) {
+			if imageURL.MatchString(StripURLWhitespace(item)) {
 				return errors.New("unapproved inline image")
 			}
 			return a.Check(item)
@@ -360,11 +368,17 @@ func Read(data []byte) (Archive, error) {
 	}
 	ids := map[string]string{}
 	eligible := map[string]bool{}
-	for i, v := range list(source["people"]) {
-		p := v.(object)
-		id := p["id"].(string)
-		ids[id] = "p" + strconv.Itoa(i+1)
-		eligible[id] = !hidden(p)
+	// Keep source order within each group, without leaving gaps in public IDs.
+	for _, restricted := range []bool{false, true} {
+		for _, v := range list(source["people"]) {
+			p := v.(object)
+			if hidden(p) != restricted {
+				continue
+			}
+			id := p["id"].(string)
+			ids[id] = "p" + strconv.Itoa(len(ids)+1)
+			eligible[id] = !restricted
+		}
 	}
 	rules, err := filters(source, eligible)
 	if err != nil {

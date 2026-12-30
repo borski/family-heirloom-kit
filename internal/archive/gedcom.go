@@ -14,7 +14,7 @@ import (
 
 const header = "0 HEAD\r\n1 SOUR HEIRLOOM\r\n1 SUBM @S1@\r\n1 GEDC\r\n2 VERS 5.5.1\r\n2 FORM LINEAGE-LINKED\r\n1 CHAR UTF-8\r\n0 @S1@ SUBM\r\n1 NAME Family Archive\r\n"
 
-var unsafeName = regexp.MustCompile(`[\x00-\x1f@/]`)
+var unsafeName = regexp.MustCompile(`[\x00-\x1f\x7f-\x9f\x{2028}\x{2029}@/]`)
 
 type family struct {
 	ref   string
@@ -163,7 +163,6 @@ func (a Archive) ValidateGEDCOM(data []byte) error {
 
 var gedLine = regexp.MustCompile(`^(\d+) (?:(@[^@ ]+@) )?(\w+)(?: (.*))?$`)
 var exactDate = regexp.MustCompile(`^(?:\d{1,2} [A-Z]{3} )?(\d{4})$`)
-var restriction = regexp.MustCompile(`(?i)^(confidential|locked|privacy)$`)
 
 func eventYear(value string) int {
 	m := exactDate.FindStringSubmatch(value)
@@ -230,14 +229,14 @@ func ImportGEDCOM(data []byte) ([]byte, error) {
 			event = tag
 		}
 		// Restrictions can follow the dates or links they protect.
-		if tag == "RESN" && restriction.MatchString(strings.TrimSpace(value)) {
+		if restriction := strings.TrimSpace(value); tag == "RESN" && restriction != "" && !strings.EqualFold(restriction, "none") {
 			switch {
-			case level == "1":
-				current.restricted = true
 			case level == "2" && event == "BIRT":
 				current.hideBirth = true
 			case level == "2" && event == "DEAT":
 				current.hideDeath = true
+			default:
+				current.restricted = true
 			}
 		}
 		switch current.kind {

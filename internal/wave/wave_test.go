@@ -57,9 +57,10 @@ func TestManifestCaseCollision(t *testing.T) {
 }
 
 func TestBalancedLinksAndSrcset(t *testing.T) {
-	paths := map[string]bool{"scan(1).jpg": true, "scan((2)).jpg": true, "original.jpg": true}
+	paths := map[string]bool{"scan(1).jpg": true, "scan((2)).jpg": true, "original.jpg": true, "frame 1.pdf": true}
 	for _, good := range []string{
 		`[a](scan(1).jpg)[b](scan((2)).jpg "title")`, `[x](<scan(1).jpg>)`,
+		`[scan]: <frame 1.pdf>`, `[scan]: <frame 1.pdf#page=3> "title"`, `[scan]: <scan((2)).jpg>`,
 		`<source SRCSET="scan(1).jpg 1x, scan((2)).jpg 2x">`, `<img srcset='original.jpg, scan&#40;1&#41;.jpg 2x'>`,
 		`<img srcset="data:image/png;base64,YQ== 1x, original.jpg 2x">`,
 	} {
@@ -68,6 +69,7 @@ func TestBalancedLinksAndSrcset(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{
+		`[scan]: <missing 1.pdf>`, `[scan]: <../frame 1.pdf>`, `[scan]: <%2Fframe 1.pdf>`,
 		`[a](scan(1).jpg)[b](scan(1).jpg(missing))`, `<source srcset="original.jpg 1x, missing.jpg 2x">`,
 		`<img srcset='missing.jpg 20w, original.jpg 40w'>`, `<img srcset=../outside.jpg>`,
 		`<img srcset="data:image/png;base64,YQ==, missing.jpg 2x">`,

@@ -8,6 +8,7 @@ import "embed"
 //go:embed themes/base.css themes/classic-folio/tokens.css themes/vilna-press/tokens.css themes/nordic-clay/tokens.css
 //go:embed site/index.html site/viewer.js site/viewer.css site/intake.js site/worker/_worker.js
 //go:embed site/globe.js site/vendor/land.js site/vendor/three.min.js site/vendor/three.LICENSE
+//go:embed lib/vendor.json
 //go:embed book/book.html book/sheet.html book/person.html book/plate.html book/print.css book/measure.js
 //go:embed book/cover.html book/opener.html book/entry.html book/photo.html book/mat.html book/box.html book/chapter.html
 //go:embed dossier/life.html dossier/locator.html dossier/sources.html dossier/print.css

@@ -72,8 +72,8 @@ func checkBinding(t *testing.T, pdf bool) {
 func TestCommandFeedback(t *testing.T) {
 	t.Chdir(t.TempDir())
 	for _, tc := range []struct{ args, message string }{
-		{"version", "heirloom v0.2.5"},
-		{"--version", "heirloom v0.2.5"},
+		{"version", "heirloom v0.2.6"},
+		{"--version", "heirloom v0.2.6"},
 		{"init family", "Initialized project in family"},
 		{"dossier init memorial", "Initialized dossier in memorial"},
 	} {
@@ -127,6 +127,40 @@ func TestVerifyRejectsSecondDirectory(t *testing.T) {
 	command(t, "verify", "other", "--strip")
 	if !bytes.Equal(read(t, path), original) {
 		t.Fatal("did not strip the selected project")
+	}
+}
+
+func TestEjectWorkerSeparately(t *testing.T) {
+	t.Chdir(t.TempDir())
+	command(t, "eject", "site")
+	const file = "site/worker/_worker.js"
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Fatal("site ejection installed a worker", err)
+	}
+	command(t, "eject", "worker")
+	privateMode(t, file)
+	if !bytes.Contains(read(t, file), []byte("EXPOSE_FULL_TREE")) {
+		t.Fatal("missing auth gate")
+	}
+}
+
+func TestPublicBookAndViewerUseDenseIDsAndAllQuotes(t *testing.T) {
+	t.Chdir(t.TempDir())
+	put(t, "archive.json", []byte(`{"title":"House","people":[
+		{"id":"h","name":"Withheld","living":true},
+		{"id":"a","name":"First","living":false,"quote":"Opening"},
+		{"id":"x","name":"Restricted","living":false,"private":true},
+		{"id":"b","name":"Second","living":false,"quote":{"en":"Later & more"},"parents":["a","x"]}]}`))
+	command(t, "eject", "book/entry.html")
+	put(t, "book/entry.html", []byte(`<p id="{{.ID}}">{{.Name}}: {{.Quote}}</p>`))
+	command(t, "build")
+	command(t, "verify")
+	book, viewer := string(read(t, "dist/book.html")), string(read(t, "dist/index.html"))
+	if !strings.Contains(book, `id="p1"`) || !strings.Contains(book, "Opening") ||
+		!strings.Contains(book, `<p id="p2">Second: Later &amp; more</p>`) ||
+		!strings.Contains(viewer, `"id":"p1"`) || !strings.Contains(viewer, `"id":"p2"`) ||
+		strings.Contains(viewer, `"p3"`) || strings.Contains(viewer, `"p4"`) {
+		t.Fatal("missing entry quote or public ID gap")
 	}
 }
 
