@@ -17,11 +17,12 @@ function foldMatch(text, offsets) {
   if (!/[^\x00-\x7f]/.test(text)) return text
   let folded = ''
   let index = 0
-  let latin = false
+  let foldMarks = false
   for (const c of text) {
-    if (!(latin && /\p{M}/u.test(c))) {
+    if (c !== '\u0640' && !(foldMarks && /\p{M}/u.test(c))) {
       if (offsets) offsets[folded.length] = index
-      latin = /\p{Script=Latin}/u.test(c)
+      const latin = /\p{Script=Latin}/u.test(c)
+      foldMarks = /\p{L}/u.test(c) && (latin || /[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Cyrillic}]/u.test(c))
       if (c.charCodeAt(0) < 128) folded += c
       else if ("’‘ʼ′´ʻʽ‛׳ꞌ".includes(c)) folded += "'"
       else if ('“”„‟″״«»'.includes(c)) folded += '"'
@@ -52,9 +53,15 @@ const anonymousLinks = ids => Array.isArray(ids) && ids.every(viewerID)
 const styles = new Set(Object.entries(vendor).filter(([key]) => key.startsWith('style:')).map(([, hash]) => hash))
 const stockStyle = css => styles.has(createHash('sha256').update(css).digest('hex'))
 const hiddenStyle = /display\s*:\s*none|visibility\s*:\s*hidden/i
-const cssToken = /\/\*.*?\*\/|"(?:\\.|[^"\\\n\r\f])*"|'(?:\\.|[^'\\\n\r\f])*'|\\./gs
-// A literal "/*" in generated content must not swallow a later rule.
-const visibilityCSS = css => decodeCSS(css.replace(cssToken, token => token[0] === '/' ? '' : token[0] === '\\' ? token : '""'))
+const cssToken = /\/\*.*?\*\/|"(?:\\(?:\r\n|.)|[^"\\\n\r\f])*"|'(?:\\(?:\r\n|.)|[^'\\\n\r\f])*'|\\./gs
+// Strip comments before decoding escapes. Keep quoted URLs for the print
+// audit, but not strings that look like selectors.
+export function auditCSS(css, keepStrings = false) {
+  return decodeCSS(css.replace(cssToken, token => {
+    if (token[0] === '/') return ''
+    return keepStrings || token[0] === '\\' ? token : '""'
+  }))
+}
 
 export function approvedItems(source, items) {
   const eligible = eligibleIds(source)
@@ -85,9 +92,10 @@ function forbidden(source) {
       if (year && !publicYears.has(year)) terms.add(String(year))
     }
   }
-  return [...terms].filter(Boolean).map(term => {
+  return [...terms].filter(Boolean).flatMap(term => {
     if (Buffer.byteLength(term) > 16 * 1024) throw new Error('Private term too long, shorten it before publication')
-    term = foldMatch(term)
+    term = foldMatch(term).replace(/^[\s\u0085]+|[\s\u0085]+$/g, '')
+    if (!term) return [] // Tatweel alone has no searchable spelling.
     const size = [...term].length
     const short = size <= 3 && !unspaced.test(term)
     const pattern = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -262,9 +270,10 @@ function checkCSS(css, source, approved) {
 export function atlasProjection(path, template) {
   if (!['atlas/atlas.html', 'atlas/stop.html'].includes(path) ||
       createHash('sha256').update(template).digest('hex') !== vendor[path]) return template
-  return template.replace('A field atlas', 'A _ atlas').replace('Field notes', '_ notes')
-    .replace('China (Hong Kong)', 'China (_ _)').replace('id="day"', 'id="_"').replace('Driving day', 'Driving _')
-    .replace('class="day folio">Day ', 'class="_ folio">_ ')
+  // Both pinned templates use double-quoted attributes and simple slots.
+  // Preserve tags and every slot in its original rendering context.
+  return template.replace(/"[^"]*"|>[^<]+</g, part =>
+    part[0] + (part.match(/\{\{\.\w+\}\}/g) ?? []).join(' ') + part.at(-1))
 }
 
 // A custom theme may share its style block with reviewed layout rules.
@@ -277,7 +286,7 @@ function addSelectors(selectors, css) {
     return createHash('sha256').update(bytes).digest('hex') === vendor[path] ? [bytes.toString('utf8')] : []
   })
   for (const layout of layouts) css = css.replaceAll(layout, '\n')
-  css = visibilityCSS(css)
+  css = auditCSS(css)
   if (!hiddenStyle.test(css)) return
   const invalid = new Error('Unsupported CSS hiding selector')
   let start = 0
@@ -343,8 +352,10 @@ export function checkHTML(html, source, expected, plates = [], full = false) {
   }
   let pending = ''
   let hidden = 0
+  let screenOnly = 0
   const all = { text: '', boundary: false }
   const visible = { text: '', boundary: false }
+  const printed = { text: '', boundary: false }
   function append(projection, text) {
     if (projection.boundary && projection.text) projection.text += '\n'
     projection.boundary = false
@@ -355,33 +366,44 @@ export function checkHTML(html, source, expected, plates = [], full = false) {
       let block = !inline.has(tag.tagName)
       const raw = tag.tagName === 'script' || tag.tagName === 'style'
       let hide = raw || tag.tagName === 'template' || tag.hasAttribute('hidden') || selectors.has(tag.tagName)
+      // The stock print rules in themes/base.css omit these subtrees.
+      let omitPrint = tag.tagName === 'nav'
       for (const [key, value] of tag.attributes) {
         if (key === 'srcdoc') throw new Error('srcdoc is not allowed')
         const decoded = inspect(value)
         if (key === 'id' && selectors.has('#' + decoded)) hide = true
-        if (key === 'class' && decoded.split(/[ \t\r\n\f]+/).some(name => selectors.has('.' + name))) hide = true
+        if (key === 'class') {
+          const classes = decoded.split(/[ \t\r\n\f]+/)
+          if (classes.some(name => selectors.has('.' + name))) hide = true
+          if (classes.includes('screen')) omitPrint = true
+        }
         if (key === 'type' && tag.tagName === 'input' && decoded.trim().toLowerCase() === 'hidden') {
           block = false
           hide = true
         }
         if (cssAttribute(key)) {
           checkCSS(decoded, source, approved)
-          if (key === 'style' && hiddenStyle.test(visibilityCSS(decoded))) hide = true
+          if (key === 'style' && hiddenStyle.test(auditCSS(decoded))) hide = true
         }
         if (urlAttributes.has(key) && dataURL.test(decoded) && !approved.has(decoded)) throw new Error('Unapproved inline image')
       }
       const boundary = () => {
         if (!block) return
         all.boundary = true
-        if (!hidden && !hide) visible.boundary = true
+        if (!hidden && !hide) {
+          visible.boundary = true
+          if (!screenOnly && !omitPrint) printed.boundary = true
+        }
       }
       boundary()
       if (!tag.canHaveContent) return
       if (hide) hidden++
+      if (omitPrint) screenOnly++
       if (raw) rawText = tag.tagName
-      if (block || hide) tag.onEndTag(() => {
+      if (block || hide || omitPrint) tag.onEndTag(() => {
         boundary()
         if (hide) hidden--
+        if (omitPrint) screenOnly--
         if (raw) finishRaw()
       })
     }
@@ -397,6 +419,7 @@ export function checkHTML(html, source, expected, plates = [], full = false) {
         const text = inspect(pending)
         append(all, text)
         if (!hidden) append(visible, text)
+        if (!hidden && !screenOnly) append(printed, text)
         pending = ''
       }
     }
@@ -405,6 +428,7 @@ export function checkHTML(html, source, expected, plates = [], full = false) {
   assertCleanZeroLeak(withoutPixels(fragments.join('"'), approved), source)
   assertCleanZeroLeak(all.text, source)
   assertCleanZeroLeak(visible.text, source)
+  assertCleanZeroLeak(printed.text, source)
 }
 
 export function redact(source) {

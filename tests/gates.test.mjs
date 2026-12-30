@@ -110,6 +110,17 @@ test('Latin diacritics fold in both directions without changing public prose or 
   }
 })
 
+test('Hebrew, Arabic and Cyrillic marks and tatweel fold only for matching', () => {
+  for (const pair of [['שרה', 'שָׂרָה'], ['أحمد', 'أَحْمَد'], ['أحمد', 'أحـمد'], ['Иванова', 'Ива́нова']]) {
+    for (const [i, name] of pair.entries()) {
+      const source = { title: `🍂 دَفْتَر “${pair[1 - i]}” ёлка`, privateTerms: ['ـ'], people: [{ id: 'a', name, living: true }] }
+      expect(redact(source).title).toBe('🍂 دَفْتَر “[private]” ёлка')
+      expect(() => assertCleanZeroLeak(source.title, source)).toThrow(/Private text/)
+      expect(() => checkHTML(`<p>${source.title}</p>`, source)).toThrow(/Private text/)
+    }
+  }
+})
+
 test('surname and punctuation equivalence works in both directions', () => {
   for (const [a, b] of [['Yıldız', 'YILDIZ'], ['İpek', 'ipek'], ['Strauß', 'STRAUSS'], ['STRAẞE', 'Strasse'],
     ['O´Connor', 'O`Connor'], ['Robert “Bob” Lee', 'Robert "Bob" Lee'], ['Anne\u2013Marie', 'Anne-Marie']]) {
@@ -242,11 +253,11 @@ test('default ignorables, single unspaced characters and marker-separated fragme
 
 test('short clitic names and unspaced scripts respect combining-mark boundaries', () => {
   const source = { people: [], privateTerms: ['דוד', 'גד', 'عمر', 'علي', 'عز', 'ລາ', 'កខ', 'ကခ', 'ཀཁ', 'Bo'] }
-  for (const title of ['לדוד', 'וגד', 'وعمر', 'بعلي', 'فعز', 'ກລາກ', 'ចកខច', 'ဂကခဂ', 'གཀཁག', 'Bo\u0331']) {
+  for (const title of ['לדוד', 'וגד', 'وعمر', 'بعلي', 'فعز', 'ກລາກ', 'ចកខច', 'ဂကခဂ', 'གཀཁག', 'Bo\u0331', 'גד\u05b0', 'عز\u064e']) {
     expect(redact({ ...source, title }).title).toContain('[private]')
     expect(() => assertCleanZeroLeak(title, source)).toThrow(/Private text/)
   }
-  for (const title of ['aלדוד', 'xوعمر', 'Bo\u0331t', '\u0331Bo', 'Boat', 'גד\u05b0', 'عز\u064e']) {
+  for (const title of ['aלדוד', 'xوعمر', 'Bo\u0331t', '\u0331Bo', 'Boat', 'גד\u05b0ל', 'عز\u064eم', '\u05b0גד', '\u064eعز']) {
     expect(redact({ ...source, title }).title).toBe(title)
     expect(() => assertCleanZeroLeak(title, source)).not.toThrow()
   }
@@ -363,6 +374,18 @@ test('both complete and hidden-free HTML projections expose private names', () =
   for (const text of ['<p>Mar<input type="text">tin</p>', '<p>Mar<span style="display:inline">x</span>tin</p>']) {
     expect(() => checkHTML(text, source)).not.toThrow()
   }
+})
+
+test('print projection omits screen-only and hidden subtrees together', () => {
+  const source = { people: [{ id: 'a', name: 'Eva Santos', living: true }] }
+  for (const text of [
+    '<p>Eva <span class="screen">from the notes of </span>Santos</p>',
+    'Eva<nav><div>draft</div></nav>Santos',
+    'Eva<span class="x scr&#101\x3ben"><b>draft</b></span><span hidden>x</span>Santos',
+    'Eva<span class="screen">x</span><i style="display:none">y</i><b class="draft">z</b>Santos<style>.draft{visibility:hidden}</style>',
+    '<span class="screen">Eva <i hidden>draft</i>Santos</span>'
+  ]) expect(() => checkHTML(text, source)).toThrow(/Private text/)
+  expect(() => checkHTML('Eva <span class="screening">from the notes of </span>Santos', source)).not.toThrow()
 })
 
 test('element text and attribute values are scanned without checking structural names', () => {

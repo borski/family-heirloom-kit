@@ -103,7 +103,7 @@ func Init(dir string) error {
 	files := map[string][]byte{".gitignore": []byte("# Everything in this family project is private by default.\n*\n")}
 	for _, name := range []string{
 		"project/AGENTS.md", "project/README.md", "project/llms.txt", "mcp.example.json", "archive.schema.json",
-		"docs/SIGNUP-GUIDE.md", "docs/MODEL-ROUTING.md", "docs/ARCHIVE-PLAYBOOK.md",
+		"docs/WALKTHROUGH.md", "docs/SIGNUP-GUIDE.md", "docs/MODEL-ROUTING.md", "docs/ARCHIVE-PLAYBOOK.md",
 		"docs/screenshots/web-vilna-press.png", "docs/screenshots/web-nordic-clay.png",
 		"docs/screenshots/book-spreads.png", "docs/screenshots/heritage-atlas.png",
 		"docs/screenshots/dossier-spread.png", "docs/screenshots/github-pages.png",

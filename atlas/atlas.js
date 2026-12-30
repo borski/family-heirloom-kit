@@ -20,12 +20,15 @@ function spider(points) {
     const pin = visible[i].pin
     let a = x
     let b = y
-    for (let n = 1; n <= 1500 && (a < 18 || a > 702 || b < 18 || b > 362 ||
+    for (let n = 1; n <= 1500 && (a < 24 || a > 696 || b < 24 || b > 356 ||
       used.some(([u, v]) => Math.hypot(a - u, b - v) < 36)); n++) {
       const radius = 38 * Math.ceil(Math.sqrt(n / 7))
       a = x + radius * Math.cos(n * 2.4)
       b = y + radius * Math.sin(n * 2.4)
     }
+    // A crowded map can exhaust the spiral. Keep even that last pin in view.
+    a = Math.max(24, Math.min(696, a))
+    b = Math.max(24, Math.min(356, b))
     used.push([a, b])
     pin.setAttribute('transform', `translate(${a} ${b})`)
     const line = document.createElementNS('http://www.w3.org/2000/svg', 'line')
@@ -61,7 +64,7 @@ function map(printing = false) {
     spider(visible.map(p => [dx + p.lon * sx, dy - p.lat * sy]))
     return
   }
-  // A layer switch is the only action that contacts the tile service.
+  // Layer selection enables online requests until you switch back to the offline layer.
   const coords = visible.map(p => projection(p.lon, p.lat))
   const [left, right] = extent(coords.map(p => p[0]))
   const [top, bottom] = extent(coords.map(p => p[1]))

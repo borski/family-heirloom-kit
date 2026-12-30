@@ -27,7 +27,7 @@ function exercise() {
   }
   function checkPins(pins) {
     const markers = pins.map(pin => pin.transform.baseVal.getItem(0).matrix)
-    check(markers.every(({ e, f }, i) => e >= 18 && e <= 702 && f >= 18 && f <= 362 &&
+    check(markers.every(({ e, f }, i) => e >= 24 && e <= 696 && f >= 24 && f <= 356 &&
       markers.slice(i + 1).every(p => Math.hypot(e - p.e, f - p.f) >= 36)), 'distinct markers')
   }
   try {
@@ -69,6 +69,9 @@ function exercise() {
       visible = Array.from({ length: 100 }, () => ({ pin: pins[0].cloneNode(true) }))
       spider(visible.map((_, i) => [105 + (i % 3) * 2, 62.5 + (i % 2) * 2]))
       checkPins(visible.map(stop => stop.pin))
+      // Far beyond the spiral's reach, the fallback must clamp both axes.
+      spider([[-2000, -2000], [2000, 2000]])
+      checkPins(visible.slice(0, 2).map(stop => stop.pin))
       document.body.dataset.result = 'pass'
       return
     }

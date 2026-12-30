@@ -49,7 +49,7 @@ func open(dir string) (*sql.DB, error) {
 		if err != nil || !info.Mode().IsRegular() {
 			return nil, errors.New("expected a regular board file, not a link")
 		}
-		if err := os.Chmod(path, 0600); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := os.Chmod(path, 0600); err != nil && (path == name || !errors.Is(err, os.ErrNotExist)) {
 			return nil, err
 		}
 	}

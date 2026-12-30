@@ -78,8 +78,9 @@ function checkLinks(path, text, paths) {
     if (/^(?:https?:|mailto:|data:)/i.test(ref)) continue
     const relative = decodeURIComponent(ref.split(/[?#]/)[0])
     if (!relative) continue
-    const target = posix.join(posix.dirname(path), relative)
-    if (relative.startsWith('/') || /[\\:]/.test(relative) || !paths.has(target)) {
+    // A final slash or dot segment denotes a directory, not a file.
+    if (relative.startsWith('/') || /[\\:]/.test(relative) || /(?:^|\/)\.{0,2}$/.test(relative) ||
+        !paths.has(posix.join(posix.dirname(path), relative))) {
       throw new Error(`Bad evidence link in ${path}: ${relative}`)
     }
   }
@@ -134,10 +135,10 @@ export async function stagePublication({ out, input }, prepare) {
         // A separate export directory must not bypass the input project's
         // gate. Keep its lock through the final install as well.
         const source = dirname(realpathSync(archivePath(input)))
-        const records = join(source, 'case')
-        if (source !== realpathSync(project) && lstatSync(records, { throwIfNoEntry: false })) {
+        if (source !== realpathSync(project)) {
           sourceLock = projectLock(source)
-          checkWave(records, false)
+          const records = join(source, 'case')
+          if (lstatSync(records, { throwIfNoEntry: false })) checkWave(records, false)
         }
       }
       return prepare(stage)

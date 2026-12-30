@@ -4,6 +4,8 @@
 
 ## Start here
 
+For a first project, use the [two-minute walkthrough](docs/WALKTHROUGH.md). No API keys are required for local builds, verification or printing.
+
 1. Read [AGENTS.md](AGENTS.md) before handling records. Follow the family's consent limits and editorial veto.
 2. In a checkout with Go 1.26, run `CGO_ENABLED=0 go build -trimpath ./cmd/heirloom` or `make build`. Put the binary on `PATH`. No Bun runtime is needed for this workflow.
 3. Run `heirloom init DIR` outside the checkout. Enter that directory. The first household is fictional. Its six historical illustrations aren't evidence about the household. For one person, use `heirloom dossier init DIR` instead. Review that folder's `dossier.json`, then run `heirloom dossier build --theme=vilna-press --lang=en`. The four-page `dist/dossier.pdf` includes a letter. Never send it without review and explicit permission.

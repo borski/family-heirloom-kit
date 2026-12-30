@@ -16,7 +16,7 @@ import "embed"
 //go:embed atlas/atlas.html atlas/route.html atlas/point.html atlas/stop.html
 //go:embed atlas/atlas.css atlas/atlas.js
 //go:embed project/AGENTS.md project/README.md project/llms.txt archive.schema.json mcp.example.json swarm/intake-interview.md swarm/blind-read.md
-//go:embed docs/SIGNUP-GUIDE.md docs/MODEL-ROUTING.md docs/ARCHIVE-PLAYBOOK.md
+//go:embed docs/WALKTHROUGH.md docs/SIGNUP-GUIDE.md docs/MODEL-ROUTING.md docs/ARCHIVE-PLAYBOOK.md
 //go:embed docs/screenshots/web-vilna-press.png docs/screenshots/web-nordic-clay.png
 //go:embed docs/screenshots/book-spreads.png docs/screenshots/heritage-atlas.png
 //go:embed docs/screenshots/dossier-spread.png docs/screenshots/github-pages.png

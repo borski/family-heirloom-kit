@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"html/template"
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -28,12 +29,17 @@ type renderer struct {
 	templates    map[string]*template.Template
 }
 
-// Mask only reviewed literals, before inserting any field. In particular a
-// title, stop or note repeating the stock wording must still be checked.
-var atlasLiterals = strings.NewReplacer(
-	"A field atlas", "A _ atlas", "Field notes", "_ notes", "China (Hong Kong)", "China (_ _)",
-	`id="day"`, `id="_"`, "Driving day", "Driving _", `class="day folio">Day `, `class="_ folio">_ `,
-)
+// The two pinned atlas templates use double-quoted attributes and simple
+// slots. Keep the tags and every slot in context, not the reviewed wording.
+// Never apply this projection to an override with different bytes or to data.
+var atlasText = regexp.MustCompile(`"[^"]*"|>[^<]+<`)
+var atlasSlot = regexp.MustCompile(`\{\{\.\w+\}\}`)
+
+func maskAtlasLiterals(source string) string {
+	return atlasText.ReplaceAllStringFunc(source, func(part string) string {
+		return part[:1] + strings.Join(atlasSlot.FindAllString(part, -1), " ") + part[len(part)-1:]
+	})
+}
 
 func (r renderer) render(name string, data fields) (template.HTML, error) {
 	t := r.templates[name]
@@ -47,7 +53,7 @@ func (r renderer) render(name string, data fields) (template.HTML, error) {
 			return "", err
 		}
 		if (name == "atlas/atlas.html" || name == "atlas/stop.html") && fmt.Sprintf("%x", sha256.Sum256(source)) == vendorDigests[name] {
-			audit, err := template.New(name).Option("missingkey=error").Parse(atlasLiterals.Replace(string(source)))
+			audit, err := template.New(name).Option("missingkey=error").Parse(maskAtlasLiterals(string(source)))
 			if err != nil {
 				return "", err
 			}
@@ -390,10 +396,10 @@ func (r renderer) route(places []archive.Place) (template.HTML, error) {
 	return r.render("atlas/route.html", fields{"Points": strings.Join(points, " "), "Markers": template.HTML(markers.String())})
 }
 
-func (r renderer) atlas(a archive.Archive) (template.HTML, error) {
+func (r renderer) atlas(a archive.Archive) (doc, audit string, err error) {
 	route, err := r.route(a.Places)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	var stops, projected strings.Builder
 	for i, p := range a.Places {
@@ -406,12 +412,12 @@ func (r renderer) atlas(a archive.Archive) (template.HTML, error) {
 			"Number": fmt.Sprintf("%02d", i+1), "Day": max(1, p.Day), "Region": p.Region}
 		stop, err := r.render("atlas/stop.html", values)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		stops.WriteString(string(stop))
 		audit, err := r.atlasProjection("atlas/stop.html", values)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		projected.WriteString(string(audit))
 	}
@@ -420,23 +426,20 @@ func (r renderer) atlas(a archive.Archive) (template.HTML, error) {
 		if plate.Role == "scene" {
 			photo, err = r.render("book/photo.html", fields{"Image": template.URL(plate.Src), "Caption": plate.Caption.EN})
 			if err != nil {
-				return "", err
+				return "", "", err
 			}
 			break
 		}
 	}
 	values := fields{"Route": route, "Stops": template.HTML(stops.String()), "Street": street, "Photo": photo}
-	doc, err := r.layout("atlas/atlas.html", a, values, "atlas/atlas.css")
+	page, err := r.layout("atlas/atlas.html", a, values, "atlas/atlas.css")
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if r.templates["audit:atlas/atlas.html"] == nil {
-		return doc, checkText(a, "atlas.html", []byte(doc))
+		return string(page), string(page), nil
 	}
 	values["Stops"] = template.HTML(projected.String())
-	audit, err := r.atlasProjection("atlas/atlas.html", values)
-	if err != nil {
-		return "", err
-	}
-	return doc, checkText(a, "atlas.html", []byte(audit))
+	projection, err := r.atlasProjection("atlas/atlas.html", values)
+	return string(page), string(projection), err
 }

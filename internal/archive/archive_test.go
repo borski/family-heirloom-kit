@@ -191,6 +191,18 @@ func TestSurnameEquivalenceInBothDirections(t *testing.T) {
 	}
 }
 
+func TestMarksAndTatweelOnlyFoldForMatching(t *testing.T) {
+	for _, pair := range [][2]string{{"שרה", "שָׂרָה"}, {"أحمد", "أَحْمَد"}, {"أحمد", "أحـمد"}, {"Иванова", "Ива́нова"}} {
+		for i, name := range pair {
+			text := "🍂 دَفْتَر “" + pair[1-i] + "” ёлка"
+			a, err := Read([]byte(`{"title":"` + text + `","privateTerms":["ـ"],"people":[{"id":"a","name":"` + name + `","living":true}]}`))
+			if err != nil || a.Title.EN != "🍂 دَفْتَر “[private]” ёлка" || a.Check(text) == nil || a.Verify() != nil {
+				t.Fatal("missed spelling or changed surrounding text", name, text, err)
+			}
+		}
+	}
+}
+
 func TestCombiningDotInLivingNames(t *testing.T) {
 	for _, name := range []string{"İpek", "i\u0307pek"} {
 		for _, spelling := range []string{"İpek", "i\u0307pek", "IPEK", "ıpek"} {
@@ -316,12 +328,12 @@ func TestInvisibleSeparatorsAndShortNames(t *testing.T) {
 			t.Errorf("missed separator %q", separator)
 		}
 	}
-	for _, text := range []string{"In\u200dside", "Inside", "לדוד", "וגד", "وعمر", "بعلي", "فعز", "ກລາກ", "ចកខច", "ဂကခဂ", "གཀཁག", "Bo\u0331"} {
+	for _, text := range []string{"In\u200dside", "Inside", "לדוד", "וגד", "وعمر", "بعلي", "فعز", "ກລາກ", "ចកខច", "ဂကခဂ", "གཀཁག", "Bo\u0331", "גד\u05b0", "عز\u064e"} {
 		if !strings.Contains(a.clean(text), marker) || a.Check(text) == nil {
 			t.Errorf("missed private term in %q", text)
 		}
 	}
-	for _, text := range []string{"aלדוד", "xوعمر", "Bo\u0331t", "\u0331Bo", "Boat", "גד\u05b0", "عز\u064e"} {
+	for _, text := range []string{"aלדוד", "xوعمر", "Bo\u0331t", "\u0331Bo", "Boat", "גד\u05b0ל", "عز\u064eم", "\u05b0גד", "\u064eعز"} {
 		if a.clean(text) != text || a.Check(text) != nil {
 			t.Errorf("ignored a word boundary in %q", text)
 		}

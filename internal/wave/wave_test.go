@@ -52,6 +52,19 @@ func TestEvidenceBaseAndXLink(t *testing.T) {
 	}
 }
 
+func TestEvidenceRequiresFileURLs(t *testing.T) {
+	paths := map[string]bool{"scan.pdf": true}
+	for _, ref := range []string{"[Scan](scan.pdf/.)", "[Scan](scan.pdf/)", "[Scan](scan.pdf/x/..)",
+		`[Scan]: scan.pdf/%2E#page`, `<a href="scan.pdf%2f?download">`, `<img srcset="scan.pdf/x/.%2e 2x">`} {
+		if err := links("log.md", []byte(ref), paths); err == nil {
+			t.Fatal("accepted directory-form evidence link", ref)
+		}
+	}
+	if err := links("log.md", []byte(`[Scan](./scan.pdf?download#page)`), paths); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestEvidenceRejectsInvalidUTF8Names(t *testing.T) {
 	// Some filesystems reject these names before WalkDir can see them.
 	for _, name := range []string{"scan\xff.pdf", "frame\xc3", "\x80"} {

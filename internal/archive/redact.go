@@ -117,8 +117,8 @@ func normalize(text string) string {
 func HasText(text string) bool { return strings.TrimSpace(normalize(text)) != "" }
 
 // Fold only the search copy. Map its byte boundaries back to the original
-// prose, including any trailing marks on a Latin letter. Marks in other
-// scripts still participate in spelling and short-name boundaries.
+// prose, including trailing marks. Keep marks in other scripts and at word
+// starts so they still participate in spelling and short-name boundaries.
 func foldMatch(s string) (string, []int) {
 	s = strings.ReplaceAll(s, "`", "'")
 	if strings.IndexFunc(s, func(r rune) bool { return r >= utf8.RuneSelf }) < 0 {
@@ -126,13 +126,14 @@ func foldMatch(s string) (string, []int) {
 	}
 	var text strings.Builder
 	offsets := make([]int, len(s)+1)
-	latin := false
+	foldMarks := false
 	for i, r := range s {
-		if latin && unicode.IsMark(r) {
+		if r == '\u0640' || foldMarks && unicode.IsMark(r) {
 			continue
 		}
 		offsets[text.Len()] = i
-		latin = unicode.Is(unicode.Latin, r)
+		latin := unicode.Is(unicode.Latin, r)
+		foldMarks = unicode.IsLetter(r) && (latin || unicode.In(r, unicode.Hebrew, unicode.Arabic, unicode.Cyrillic))
 		if r >= utf8.RuneSelf {
 			switch {
 			case strings.ContainsRune("’‘ʼ′´ʻʽ‛׳ꞌ", r):
@@ -217,6 +218,10 @@ func filters(source object, eligible map[string]bool) ([]filter, error) {
 			return nil, invalid
 		}
 		term, _ = foldMatch(term)
+		term = strings.TrimSpace(term)
+		if term == "" {
+			continue // Tatweel alone has no searchable spelling.
+		}
 		n := utf8.RuneCountInString(term)
 		short := n <= 3 && !unspaced.MatchString(term)
 		var clitics string

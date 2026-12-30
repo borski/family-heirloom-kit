@@ -151,7 +151,10 @@ func links(name string, data []byte, paths map[string]bool) error {
 			continue
 		}
 		relative, err := url.PathUnescape(ref)
+		// A final slash or dot segment denotes a directory. Joining first
+		// could turn scan.pdf/. into an apparently valid evidence file.
 		if err != nil || path.IsAbs(relative) || strings.ContainsAny(relative, `\:`) ||
+			strings.HasSuffix(relative, "/") || path.Base(relative) == "." || path.Base(relative) == ".." ||
 			!paths[path.Join(path.Dir(name), relative)] {
 			return fmt.Errorf("bad relative evidence link in %s", name)
 		}

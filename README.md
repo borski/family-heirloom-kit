@@ -1,12 +1,33 @@
 # Family Heirloom Kit
 
+[![Live Demo](https://img.shields.io/badge/Live-Demo-b48c46)](https://borski.github.io/family-heirloom-kit/) [![CI](https://github.com/borski/family-heirloom-kit/actions/workflows/ci.yml/badge.svg)](https://github.com/borski/family-heirloom-kit/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/borski/family-heirloom-kit)](https://github.com/borski/family-heirloom-kit/releases) [![Go Version](https://img.shields.io/github/go-mod/go-version/borski/family-heirloom-kit)](go.mod) [![llms.txt](https://img.shields.io/badge/agent-llms.txt-b48c46)](llms.txt) [![License: MIT](https://img.shields.io/github/license/borski/family-heirloom-kit)](LICENSE)
+
+Turn a family story into a site you can open offline, a book you can print
+and a map you can take on the road. You don't need an AI account or API keys.
+
+## Start in 2 Minutes
+
+On macOS or Linux with Go 1.26, run:
+
+```sh
+CGO_ENABLED=0 go install -trimpath github.com/borski/family-heirloom-kit/cmd/heirloom@latest
+```
+
+Paste this into Claude Code, Codex CLI, OpenCode or Antigravity:
+
+> If `~/my-family` doesn't exist, run `heirloom init ~/my-family`. Open that
+> folder and read `llms.txt` and `AGENTS.md`. Interview me one question at a
+> time about one deceased relative. Ask what stays private first. Help me
+> choose one record to look for. Don't upload, publish or contact anyone.
+
+To work without an agent, [try the fictional family](#try-it-outside-the-checkout).
+Keep private names and records out of hosted AI chats.
+
+[Full Walkthrough (with model keys & archive setup)](docs/WALKTHROUGH.md)
+
 Keep the research system you already use. Start with `autoresearch-genealogy`,
 `ex-ussr-kinship-research`, `sliday/genealogy-research` or a GEDCOM and a folder
-of photos. Check the evidence together. Give the family a site they can open
-offline, a book they can print and a map they can take on the road.
-
-OpenCode, Antigravity, Codex and Claude Code can share the same files and task
-board. Building an edition doesn't need an account, model or web server.
+of photos. Your agents can share the same files and task board.
 
 [Install the kit](#install-one-binary) · [Try the demo](#try-it-outside-the-checkout) · [One person](#remember-one-person) · [Find records](docs/ARCHIVE-PLAYBOOK.md) · [Assign research](docs/MODEL-ROUTING.md)
 
@@ -183,6 +204,8 @@ your edition. Run `heirloom verify` in your private project to check its
 archive, evidence and existing edition files.
 
 `make test` runs both suites including the real browser and PDF checks.
+`make parity` runs just the cross-runtime test. It checks every file against
+the Go build and runs `heirloom verify` on the Bun edition.
 Run the Bun importers in the checkout. For edition and evidence commands,
 change into its ignored `private/` directory first. Run `heirloom` commands
 in the project you want to check.

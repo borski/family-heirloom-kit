@@ -312,6 +312,27 @@ func TestStylesheetHiddenProjection(t *testing.T) {
 	}
 }
 
+func TestPrintProjectionOmitsScreenOnlyAndHiddenSubtrees(t *testing.T) {
+	a, err := archive.Read([]byte(`{"title":"House","people":[{"id":"a","name":"Eva Santos","living":true}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{
+		`<p>Eva <span class="screen">from the notes of </span>Santos</p>`,
+		`Eva<nav><div>draft</div></nav>Santos`,
+		`Eva<span class="x scr&#101;en"><b>draft</b></span><span hidden>x</span>Santos`,
+		`Eva<span class="screen">x</span><i style="display:none">y</i><b class="draft">z</b>Santos<style>.draft{visibility:hidden}</style>`,
+		`<span class="screen">Eva <i hidden>draft</i>Santos</span>`,
+	} {
+		if err := checkMarkup(a, []byte(text), nil); err == nil || !strings.Contains(err.Error(), "private text") {
+			t.Fatal("missed a private name", text, err)
+		}
+	}
+	if err := checkMarkup(a, []byte(`Eva <span class="screening">from the notes of </span>Santos`), nil); err != nil {
+		t.Fatal("removed visible text", err)
+	}
+}
+
 func TestEveryDataURLRequiresApproval(t *testing.T) {
 	a := archive.Archive{Plates: []archive.Plate{{Src: "data:image/png\x3bbase64,QUJD"}}}
 	for _, tag := range []string{
@@ -420,7 +441,7 @@ func TestPrintRequiresOnlyApprovedPlateSources(t *testing.T) {
 			pages = 4
 		}
 		base := geometry + strings.Repeat(sheet, pages)
-		if err := checkText(a, name, []byte(base+img+`<!--<img src="draft.jpg">-->`)); err != nil {
+		if err := checkText(a, name, []byte(base+img+`<!--<img src="draft.jpg">--><style>/* url(draft.png) */</style>`)); err != nil {
 			t.Fatal("rejected approved print image", name, err)
 		}
 		for _, extra := range []string{
@@ -429,6 +450,8 @@ func TestPrintRequiresOnlyApprovedPlateSources(t *testing.T) {
 			`<Picture>` + img + `</Picture>`, `<SOURCE>`, `<video POSTER="poster.jpg"></video>`,
 			`<table background="draft.png"></table>`, `<link imagesrcset="a.png 2x">`, `<svg><image href="relative.png"/></svg>`,
 			`<input type=image src="draft.png">`, `<style>body{background:url(../draft.png)}</style>`,
+			`<style>.note::before { content: "/*" } .sheet { background-image: url(../draft.png) } .note::after { content: "*/" }</style>`,
+			`<style>i{content:'\'/*'} /* real */ b{background:\75 rl('draft.png')} i{content:'*/'}</style>`,
 			`<i style="background:\75 rl('https://example.invalid/a.png')"></i>`, `<style>b{background:image-set('draft.png' 1x)}</style>`,
 		} {
 			if err := checkText(a, name, []byte(base+extra)); err == nil || !strings.Contains(err.Error(), "image") {
@@ -494,19 +517,26 @@ func TestAtlasProjectionScansArchiveFieldsEvenWhenTheyRepeatStockText(t *testing
 	}
 	defer l.Close()
 	r := renderer{Loader: l, theme: "classic-folio", templates: map[string]*template.Template{}}
-	a, err := archive.Read([]byte(`{"title":"House","privateTerms":["Hong","Kong","Field","Day"],
+	a, err := archive.Read([]byte(`{"title":"House","privateTerms":["Hong","Kong","Field","Day","Rita","Garmin","referrer"],
 		"people":[{"id":"a","name":"Public","living":false}],"places":[{"name":"Pier","note":"Route","lat":1,"lon":2,"approved":true}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.atlas(a); err != nil {
+	check := func() error {
+		_, audit, err := r.atlas(a)
+		if err != nil {
+			t.Fatal("renderer ran a gate or failed to render", err)
+		}
+		return checkText(a, "atlas.html", []byte(audit))
+	}
+	if err := check(); err != nil {
 		t.Fatal("rejected stock literals", err)
 	}
-	for field, literal := range map[*string]string{&a.Title.EN: "A field atlas", &a.Places[0].Name.EN: "China (Hong Kong)",
+	for field, literal := range map[*string]string{&a.Title.EN: "Heritage road trip", &a.Places[0].Name.EN: "China (Hong Kong)",
 		&a.Places[0].Note.EN: "Field notes", &a.Places[0].Region: "Driving day"} {
 		original := *field
 		*field = literal
-		if _, err := r.atlas(a); err == nil || !strings.Contains(err.Error(), "private text") {
+		if err := check(); err == nil || !strings.Contains(err.Error(), "private text") {
 			t.Fatal("trusted a private substitution", literal, err)
 		}
 		*field = original
@@ -520,9 +550,9 @@ func TestAtlasCoordinatesUseFixedDecimal(t *testing.T) {
 	}
 	defer l.Close()
 	r := renderer{Loader: l, theme: "classic-folio", templates: map[string]*template.Template{}}
-	doc, err := r.atlas(archive.Archive{Places: []archive.Place{{Lat: .00001, Lon: -1.23e-8}}})
-	if err != nil || !strings.Contains(string(doc), `data-lat="0.00001" data-lon="-0.0000000123"`) ||
-		!strings.Contains(string(doc), `0.00001, -0.0000000123`) {
+	doc, _, err := r.atlas(archive.Archive{Places: []archive.Place{{Lat: .00001, Lon: -1.23e-8}}})
+	if err != nil || !strings.Contains(doc, `data-lat="0.00001" data-lon="-0.0000000123"`) ||
+		!strings.Contains(doc, `0.00001, -0.0000000123`) {
 		t.Fatal("noncanonical coordinates", err)
 	}
 	if coordinate(55.4765625) != "55.476563" || coordinate(-55.4765625) != "-55.476563" {

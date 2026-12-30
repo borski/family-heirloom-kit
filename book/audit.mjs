@@ -2,14 +2,14 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { cssAttribute, decodeCSS, decodeEntities } from '../gates/redact.mjs'
+import { auditCSS, cssAttribute, decodeEntities } from '../gates/redact.mjs'
 import { load, options } from '../lib/archive.mjs'
 
 function auditPrintImages(html, plates) {
   const approved = new Set(plates.map(p => p.src).filter(src => src?.startsWith('data:image/')))
   const invalid = new Error('External or unapproved print image')
   function checkCSS(text) {
-    const css = decodeCSS(text).replace(/\/\*[\s\S]*?\*\//g, '')
+    const css = auditCSS(text, true)
     if (/@import\b|image(?:-set)?\s*\(/i.test(css)) throw invalid
     for (const [, value] of css.matchAll(/url\s*\(\s*([^)]*)\)/gi)) {
       const url = value.trim().replace(/^['"]|['"]$/g, '')

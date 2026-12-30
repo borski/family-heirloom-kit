@@ -9,7 +9,7 @@ import { build } from '../site/build.mjs'
 import { auditHTML, chrome, measured } from '../book/audit.mjs'
 import { auditPDF, buildBook } from '../book/build.mjs'
 import { buildAtlas } from '../atlas/build.mjs'
-import { assertCleanZeroLeak, checkHTML, redact } from '../gates/redact.mjs'
+import { assertCleanZeroLeak, atlasProjection, checkHTML, redact } from '../gates/redact.mjs'
 import { fromVault } from '../importers/from-vault.mjs'
 import { verifyWave } from '../swarm/verify-wave.mjs'
 import { board } from '../swarm/tk.mjs'
@@ -26,7 +26,7 @@ const mode = path => statSync(file(path)).mode & 0o777
 test('the package, CLI and showcase advertise one version and document unlinked GEDCOM exports', () => {
   const read = name => readFileSync(join(root, name), 'utf8')
   const { version } = JSON.parse(read('package.json'))
-  expect(version).toBe('0.2.10')
+  expect(version).toMatch(/^\d+\.\d+\.\d+$/)
   expect(read('cmd/heirloom/main.go')).toContain(`heirloom v${version}`)
   for (const page of ['index', 'attribution']) expect(read(`docs-site/${page}.html`)).toContain(`Family Heirloom Kit · ${version}`)
   expect(read('README.md')).toContain('unlinked people and separate branches')
@@ -297,6 +297,18 @@ test('all publication transactions require reviewed evidence and preserve the la
   for (const builder of [build, buildBook, buildAtlas]) await expect(builder(config)).rejects.toThrow(/directory/)
 })
 
+test('a separate export locks the source even before the first case directory exists', async () => {
+  const config = options(['--input', file('archive.json'), '--out', file('export/dist')])
+  writeFileSync(config.input, JSON.stringify({ title: 'House', people: [{ id: 'a', name: 'Public', living: false }] }))
+  await stageBuild(file('dist'), async () => {
+    expect(existsSync(file('case'))).toBe(false)
+    for (const builder of [build, buildBook, buildAtlas]) await expect(builder(config)).rejects.toThrow(/project lock/)
+    expect(existsSync(config.out)).toBe(false)
+  })
+  await build(config)
+  expect(text('export/dist/atlas.html')).toContain('House')
+})
+
 test('project locks are ignored at every depth', () => {
   const ignore = readFileSync(join(root, '.gitignore'), 'utf8').split('\n')
   expect(ignore).toContain('.heirloom.lock')
@@ -314,6 +326,17 @@ test('evidence rejects HTML base elements and checks namespaced SVG references',
       for (const write of [false, true]) expect(() => verifyWave(dir, write)).toThrow(/link/)
     }
     rmSync(file(path))
+  }
+})
+
+test('evidence requires file URLs before resolving final slashes and dot segments', () => {
+  writeFileSync(file('scan.pdf'), 'record')
+  writeFileSync(file('log.md'), '[Scan](./scan.pdf?download#page)')
+  expect(verifyWave(dir, true)).toHaveLength(2)
+  for (const ref of ['[Scan](scan.pdf/.)', '[Scan](scan.pdf/)', '[Scan](scan.pdf/x/..)',
+    '[Scan]: scan.pdf/%2E#page', '<a href="scan.pdf%2f?download">', '<img srcset="scan.pdf/x/.%2e 2x">']) {
+    writeFileSync(file('log.md'), ref)
+    for (const write of [false, true]) expect(() => verifyWave(dir, write)).toThrow(/link/)
   }
 })
 
@@ -658,18 +681,25 @@ test('reviewed scripts and styles support common private names but a one-byte ed
 })
 
 test('stock atlas literals never exempt substituted values or edited templates from privacy checks', async () => {
+  for (const path of ['atlas/atlas.html', 'atlas/stop.html']) {
+    const template = read(path)
+    const slots = /\{\{\.\w+\}\}/g
+    expect(atlasProjection(path, template).match(slots)).toEqual(template.match(slots))
+    expect(atlasProjection(path, template + '\n')).toBe(template + '\n')
+  }
   const source = { title: 'Liʼs notebook by Ines Alvarez', people: [{ id: 'a', name: 'First', living: false },
-    ...['Li', 'Inés Álvarez', 'Hong', 'Kong', 'Field', 'Day'].map((name, i) => ({ id: `p${i}`, name, living: true }))],
+    ...['Li', 'Inés Álvarez', 'Hong', 'Kong', 'Field', 'Day', 'Rita', 'Garmin'].map((name, i) => ({ id: `p${i}`, name, living: true }))],
     places: [{ name: 'China (Hong Kong)', note: 'Field notes', region: 'Driving day', day: 2, lat: 1, lon: 2, approved: true }] }
   const config = options(['--input', file('archive.json'), '--out', file('dist')])
   writeFileSync(config.input, JSON.stringify(source))
   await build(config)
   const html = text('dist/atlas.html')
   for (const item of ['[private]ʼs notebook by [private]', 'China ([private] [private])', '[private] notes',
-    'Driving [private]', 'Day 2', 'Field notes', 'China (Hong Kong)', 'Driving day', 'A field atlas']) {
+    'Driving [private]', 'Day 2', 'Field notes', 'China (Hong Kong)', 'Driving day', 'A field atlas', 'Heritage road trip']) {
     expect(html).toContain(item)
   }
-  for (const [field, value] of [['name', 'China (Hong Kong)'], ['note', 'Field notes'], ['region', 'Driving day']]) {
+  for (const [field, value] of [['name', 'China (Hong Kong)'], ['note', 'Field notes'], ['region', 'Driving day'],
+    ['note', 'Heritage road trip'], ['note', 'Garmin']]) {
     const loaded = load(config)
     loaded.archive.places[0][field] = value
     await expect(buildAtlas(config, loaded)).rejects.toThrow(/Private text/)
@@ -773,6 +803,38 @@ test('public book and viewer use dense IDs and all entry templates receive escap
   expect(viewer('full').people.map(p => p.id)).toEqual(['p3', 'p1', 'p4', 'p2'])
 })
 
+test('standalone atlas checks the selected narration without reading withheld stories as prose', async () => {
+  const config = options(['--input', file('archive.json'), '--out', file('dist')])
+  const source = { title: 'House', people: [
+    { id: 'a', name: 'First', living: false, bio: 'I found a key.', personal: 'I kept the key.' },
+    { id: 'b', name: 'Hidden', private: true, living: false, bio: 'Your research wave.' }
+  ] }
+  writeFileSync(config.input, JSON.stringify(source))
+  await expect(buildAtlas(config)).rejects.toThrow(/narrator pronoun/)
+  expect(existsSync(config.out)).toBe(false)
+  await buildAtlas({ ...config, voice: 'personal' })
+  source.people[0].personal = 'The key was lost.'
+  writeFileSync(config.input, JSON.stringify(source))
+  await expect(buildAtlas({ ...config, voice: 'personal' })).rejects.toThrow(/first person/)
+})
+
+test('a name exposed only by the stock print stylesheet stops a book build', async () => {
+  const config = options(['--input', file('archive.json'), '--out', file('dist')])
+  writeFileSync(config.input, JSON.stringify({ title: 'House', people: [
+    { id: 'a', name: 'Eva', source: 'Santos', living: false }, { id: 'b', name: 'Eva Santos', living: true }
+  ] }))
+  await buildBook(config)
+  const cwd = process.cwd()
+  try {
+    process.chdir(dir)
+    mkdirSync('book')
+    writeFileSync('book/person.html', '<p>{{.Name}} <span class="screen">from the notes of </span>{{.Source}}</p>')
+    await expect(buildBook(config)).rejects.toThrow(/Private text/)
+  } finally {
+    process.chdir(cwd)
+  }
+})
+
 test('standalone book and atlas builds use private modes and drop only stale book PDFs', async () => {
   const config = options(['--out', dir])
   chmodSync(dir, 0o755)
@@ -839,13 +901,15 @@ test('the print audit binds every image to an approved plate across the entire d
   const plates = [{ src }]
   const base = '@page { size: letter } @page { margin: 0 } .sheet { break-after: page } height: 11in width: 8.5in <article class="sheet"></article>'
   const img = `<IMG alt='Photo' SRC='data:image/png\x3bbase64,AA&#43\x3bA'>`
-  expect(auditHTML(base + img + '<!--<img src="draft.jpg">-->', plates)).toBe(1)
+  expect(auditHTML(base + img + '<!--<img src="draft.jpg">--><style>/* url(draft.png) */</style>', plates)).toBe(1)
   expect(() => auditHTML(base + img)).toThrow(/print image/)
   for (const extra of ['<IMG SRC="https://example.invalid/a.png">', '<img alt=">" src=local.jpg>', '<img>',
     '<img src="data:image/png\x3bbase64,BBBB">', `<img src="${src}" SRCSET="other.jpg 2x">`,
     `<Picture>${img}</Picture>`, '<SOURCE>', '<video POSTER="poster.jpg"></video>', '<table background="draft.png"></table>',
     '<link imagesrcset="a.png 2x">', '<svg><image href="relative.png"/></svg>', '<input type=image src="draft.png">',
     '<style>body{background:url(../draft.png)}</style>', String.raw`<i style="background:\75 rl('https://example.invalid/a.png')"></i>`,
+    '<style>.note::before { content: "/*" } .sheet { background-image: url(../draft.png) } .note::after { content: "*/" }</style>',
+    String.raw`<style>i{content:'\'/*'} /* real */ b{background:\75 rl('draft.png')} i{content:'*/'}</style>`,
     `<style>b{background:image-set('draft.png' 1x)}</style>`]) {
     expect(() => auditHTML(base + extra, plates)).toThrow(/print image/)
   }

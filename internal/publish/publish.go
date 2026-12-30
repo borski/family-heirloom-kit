@@ -104,8 +104,7 @@ var dataURL = regexp.MustCompile(archive.DataURLPattern)
 var tagAttribute = regexp.MustCompile(`[\s/]([^\s"'<>/=]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s>]*))?`)
 var ambiguousEntity = regexp.MustCompile(`&&[a-zA-Z][a-zA-Z0-9]*\x3b`)
 var cssEscape = regexp.MustCompile(`\\(?:[0-9a-fA-F]{1,6}(?:\r\n|[\t\r\n\f ])?|\r\n?|[\n\f]|.)`)
-var cssComment = regexp.MustCompile(`(?s)/\*.*?\*/`)
-var cssToken = regexp.MustCompile(`(?s)/\*.*?\*/|"(?:\\.|[^"\\\n\r\f])*"|'(?:\\.|[^'\\\n\r\f])*'|\\.`)
+var cssToken = regexp.MustCompile(`(?s)/\*.*?\*/|"(?:\\(?:\r\n|.)|[^"\\\n\r\f])*"|'(?:\\(?:\r\n|.)|[^'\\\n\r\f])*'|\\.`)
 var hiddenStyle = regexp.MustCompile(`(?i)display\s*:\s*none|visibility\s*:\s*hidden`)
 var simpleSelector = regexp.MustCompile(`^[.#]?[-_\p{L}][-\p{L}\p{M}\p{N}_]*$`)
 var classSpace = regexp.MustCompile(`[ \t\r\n\f]+`)
@@ -153,17 +152,17 @@ var layoutStyles = func() []string {
 type hiddenSelectors map[string]bool
 
 // Read comments and quoted strings as tokens before decoding escapes. A
-// literal "/*" in generated content must not swallow a later hiding rule.
-func visibilityCSS(css string) string {
+// literal "/*" in generated content must not swallow a later rule. Keep
+// quoted URLs for the print audit, but not strings that look like selectors.
+func auditCSS(css string, keepStrings bool) string {
 	return decodeCSS(cssToken.ReplaceAllStringFunc(css, func(token string) string {
-		switch token[0] {
-		case '/':
+		if token[0] == '/' {
 			return ""
-		case '\\':
-			return token
-		default:
-			return `""`
 		}
+		if keepStrings || token[0] == '\\' {
+			return token
+		}
+		return `""`
 	}))
 }
 
@@ -176,7 +175,7 @@ func (selectors hiddenSelectors) add(css string) error {
 	for _, layout := range layoutStyles {
 		css = strings.ReplaceAll(css, layout, "\n")
 	}
-	css = visibilityCSS(css)
+	css = auditCSS(css, false)
 	if !hiddenStyle.MatchString(css) {
 		return nil
 	}
@@ -337,8 +336,8 @@ func (p *textProjection) add(text string) {
 	p.WriteString(text)
 }
 
-// Inspect both the complete text and what remains with hidden subtrees
-// omitted. Neither hidden text nor inline markup may split a private name.
+// Inspect complete, screen and print text. Hidden subtrees don't interrupt
+// adjacent text, and the stock print rules also omit nav and .screen.
 func checkMarkup(a archive.Archive, data []byte, approved map[string]bool) error {
 	// The tree builder understands foreign content. A bare tokenizer treats
 	// an SVG script or title as HTML raw text and can miss later text nodes.
@@ -365,9 +364,9 @@ func checkMarkup(a archive.Archive, data []byte, approved map[string]bool) error
 			return err
 		}
 	}
-	var all, visible textProjection
-	var visit func(*htmltoken.Node, bool) error
-	visit = func(node *htmltoken.Node, hidden bool) error {
+	var all, visible, printed textProjection
+	var visit func(*htmltoken.Node, bool, bool) error
+	visit = func(node *htmltoken.Node, hidden, screenOnly bool) error {
 		block := false
 		switch node.Type {
 		case htmltoken.TextNode:
@@ -377,6 +376,9 @@ func checkMarkup(a archive.Archive, data []byte, approved map[string]bool) error
 			all.add(node.Data)
 			if !hidden {
 				visible.add(node.Data)
+				if !screenOnly {
+					printed.add(node.Data)
+				}
 			}
 		case htmltoken.ElementNode:
 			switch node.Data {
@@ -390,6 +392,7 @@ func checkMarkup(a archive.Archive, data []byte, approved map[string]bool) error
 				block = true
 			}
 			hidden = hidden || selectors[strings.ToLower(node.Data)]
+			screenOnly = screenOnly || node.Data == "nav"
 			for _, attr := range node.Attr {
 				value, err := withoutPixels([]byte(attr.Val), approved)
 				if err != nil {
@@ -404,6 +407,7 @@ func checkMarkup(a archive.Archive, data []byte, approved map[string]bool) error
 				case "class":
 					for _, class := range classSpace.Split(attr.Val, -1) {
 						hidden = hidden || selectors["."+class]
+						screenOnly = screenOnly || class == "screen"
 					}
 				case "hidden":
 					hidden = true
@@ -417,7 +421,7 @@ func checkMarkup(a archive.Archive, data []byte, approved map[string]bool) error
 					if err := checkCSS(a, attr.Val, approved); err != nil {
 						return err
 					}
-					if attr.Key == "style" && hiddenStyle.MatchString(visibilityCSS(attr.Val)) {
+					if attr.Key == "style" && hiddenStyle.MatchString(auditCSS(attr.Val, false)) {
 						hidden = true
 					}
 				case "src", "href", "xlink:href", "srcset", "poster", "background", "data", "action", "formaction",
@@ -433,19 +437,22 @@ func checkMarkup(a archive.Archive, data []byte, approved map[string]bool) error
 				all.boundary = true
 				if !hidden {
 					visible.boundary = true
+					if !screenOnly {
+						printed.boundary = true
+					}
 				}
 			}
 		}
 		boundary()
 		for child := range node.ChildNodes() {
-			if err := visit(child, hidden); err != nil {
+			if err := visit(child, hidden, screenOnly); err != nil {
 				return err
 			}
 		}
 		boundary()
 		return nil
 	}
-	if err := visit(doc, false); err != nil {
+	if err := visit(doc, false, false); err != nil {
 		return err
 	}
 	// Include comments, script literals and attribute values discarded by
@@ -514,7 +521,10 @@ func checkMarkup(a archive.Archive, data []byte, approved map[string]bool) error
 	if err := a.Check(all.String()); err != nil {
 		return err
 	}
-	return a.Check(visible.String())
+	if err := a.Check(visible.String()); err != nil {
+		return err
+	}
+	return a.Check(printed.String())
 }
 
 func checkText(a archive.Archive, name string, data []byte) error {
@@ -706,19 +716,28 @@ func (r renderer) verifyEdition(a archive.Archive, out string, files []string) e
 					return fmt.Errorf("%s: unknown theme", name)
 				}
 			}
-			var doc template.HTML
 			switch name {
 			case "index.html", "full.html":
+				var doc template.HTML
 				doc, err = page.viewer(a, name == "full.html")
+				want = []byte(doc)
 			case "atlas.html":
-				doc, err = page.atlas(a)
+				doc, audit, err := page.atlas(a)
+				if err != nil {
+					return err
+				}
+				if err := checkText(a, name, []byte(audit)); err != nil {
+					return err
+				}
+				want = []byte(doc)
 			case "book.html":
 				if err := a.Prose(r.voice); err != nil {
 					return err
 				}
+				var doc template.HTML
 				doc, err = r.book(a)
+				want = []byte(doc)
 			}
-			want = []byte(doc)
 		}
 		if err != nil {
 			return err
@@ -921,11 +940,13 @@ func Run(cmd string, o Options) error {
 		if err := bundle("atlas.js"); err != nil {
 			return err
 		}
-		atlas, err := r.atlas(a)
+		atlas, audit, err := r.atlas(a)
 		if err != nil {
 			return err
 		}
-		// atlas already audited the same fields in their rendered context.
+		if err := checkText(a, "atlas.html", []byte(audit)); err != nil {
+			return fmt.Errorf("atlas.html: %w", err)
+		}
 		if err := os.WriteFile(filepath.Join(stage, "atlas.html"), []byte(atlas), 0600); err != nil {
 			return err
 		}

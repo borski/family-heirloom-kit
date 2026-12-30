@@ -70,10 +70,14 @@ func checkBinding(t *testing.T, pdf bool) {
 }
 
 func TestCommandFeedback(t *testing.T) {
+	var pkg struct{ Version string }
+	if err := json.Unmarshal(read(t, "../../package.json"), &pkg); err != nil || pkg.Version == "" {
+		t.Fatal("missing package version", err)
+	}
 	t.Chdir(t.TempDir())
 	for _, tc := range []struct{ args, message string }{
-		{"version", "heirloom v0.2.10"},
-		{"--version", "heirloom v0.2.10"},
+		{"version", "heirloom v" + pkg.Version},
+		{"--version", "heirloom v" + pkg.Version},
 		{"init family", "Initialized project in family"},
 		{"dossier init memorial", "Initialized dossier in memorial"},
 	} {
@@ -199,14 +203,15 @@ func TestAtlasOnlyExemptsPinnedLiterals(t *testing.T) {
 		{"id":"d","name":"Hong","living":true},
 		{"id":"e","name":"Kong","living":true},
 		{"id":"f","name":"Field","living":true},
-		{"id":"g","name":"Day","living":true}],
+		{"id":"g","name":"Day","living":true},
+		{"id":"h","name":"Rita","living":true}],
 		"places":[{"name":"China (Hong Kong)","note":"Field notes","region":"Driving day","day":2,"lat":1,"lon":2,"approved":true}]}`))
 	command(t, "build")
 	command(t, "verify")
 	const path = "dist/atlas.html"
 	html := string(read(t, path))
 	for _, text := range []string{"[private]ʼs notebook by [private]", "China ([private] [private])", "[private] notes",
-		"Driving [private]", "Day 2", "Field notes", "China (Hong Kong)", "Driving day", "A field atlas"} {
+		"Driving [private]", "Day 2", "Field notes", "China (Hong Kong)", "Driving day", "A field atlas", "Heritage road trip"} {
 		if !strings.Contains(html, text) {
 			t.Fatal("missing literal or redacted field", text)
 		}
@@ -229,6 +234,20 @@ func TestAtlasOnlyExemptsPinnedLiterals(t *testing.T) {
 			}
 		}
 		put(t, name, stock)
+	}
+}
+
+func TestPrintGatesWithStockStyles(t *testing.T) {
+	t.Chdir(t.TempDir())
+	put(t, "archive.json", []byte(`{"title":"House","people":[
+		{"id":"a","name":"Eva","source":"Santos","living":false},
+		{"id":"b","name":"Eva Santos","living":true}]}`))
+	command(t, "build")
+	command(t, "eject", "book/person.html")
+	const entry = `<p>{{.Name}} <span class="screen">from the notes of </span>{{.Source}}</p>`
+	put(t, "book/person.html", []byte(entry))
+	if err := run([]string{"build"}, io.Discard); err == nil || !strings.Contains(err.Error(), "private text") {
+		t.Fatal("missed a private name exposed only by printing", err)
 	}
 }
 
@@ -337,7 +356,7 @@ func TestEndToEnd(t *testing.T) {
 	command(t, "init", dir)
 	for _, name := range []string{
 		"archive.json", ".gitignore", "case", "AGENTS.md", "README.md", "llms.txt", "mcp.example.json",
-		"docs/SIGNUP-GUIDE.md", "docs/MODEL-ROUTING.md", "docs/ARCHIVE-PLAYBOOK.md",
+		"docs/WALKTHROUGH.md", "docs/SIGNUP-GUIDE.md", "docs/MODEL-ROUTING.md", "docs/ARCHIVE-PLAYBOOK.md",
 		"docs/screenshots/web-vilna-press.png", "docs/screenshots/web-nordic-clay.png",
 		"docs/screenshots/book-spreads.png", "docs/screenshots/heritage-atlas.png",
 		"docs/screenshots/dossier-spread.png", "docs/screenshots/github-pages.png",

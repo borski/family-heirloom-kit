@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { css, decimal, en, escape, load, options, read, render, script } from '../lib/archive.mjs'
 import { stagePublication } from '../swarm/verify-wave.mjs'
+import { checkProse } from '../gates/prose-hygiene.mjs'
 import { atlasProjection, checkHTML } from '../gates/redact.mjs'
 
 const street = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer'
@@ -39,7 +40,13 @@ function vector(places) {
 }
 
 export function buildAtlas(config, loaded) {
-  return stagePublication(config, stage => writeAtlas(config, stage, loaded ?? load(config)))
+  return stagePublication(config, stage => {
+    const data = loaded ?? load(config)
+    // Match Go's prose gate on the redacted source, never withheld stories.
+    const source = data.archive
+    checkProse(source, config.voice)
+    return writeAtlas(config, stage, data)
+  })
 }
 
 async function writeAtlas(config, stage, { archive, source }) {

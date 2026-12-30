@@ -34,7 +34,7 @@ var cssURL = regexp.MustCompile(`(?i)url\s*\(\s*([^)]*)\)`)
 var cssSource = regexp.MustCompile(`(?i)@import\b|image(?:-set)?\s*\(`)
 
 func printCSS(text string, approved map[string]bool) bool {
-	css := cssComment.ReplaceAllString(decodeCSS(text), "")
+	css := auditCSS(text, true)
 	if cssSource.MatchString(css) {
 		return false
 	}
