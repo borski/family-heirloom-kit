@@ -37,6 +37,28 @@ func TestEvidenceHTMLAndByteOrder(t *testing.T) {
 	}
 }
 
+func TestEvidenceAttributeWhitespaceAndLegacyEntities(t *testing.T) {
+	paths := map[string]bool{"scan.pdf": true, "a&B.pdf": true, "a&=B.pdf": true, "a&9.pdf": true, "a&.pdf": true}
+	for _, attr := range []string{"a href", "img src", "object data", "video poster", "image xlink:href"} {
+		check := func(value string) error {
+			return links("log.html", []byte(`<`+attr+`="`+value+`">`), paths)
+		}
+		for _, good := range []string{" \t\r\n\fscan.pdf\f \n", "a&amp;B.pdf", "a&#38B.pdf", "a&amp.pdf"} {
+			if err := check(good); err != nil {
+				t.Fatal("rejected valid attribute URL", attr, good, err)
+			}
+		}
+		for _, bad := range []string{"\u00a0scan.pdf", "scan.pdf\u00a0", "&nbsp;scan.pdf", "a&ampB.pdf", "a&amp=B.pdf", "a&amp9.pdf"} {
+			if err := check(bad); err == nil {
+				t.Fatal("accepted a different evidence file", attr, bad)
+			}
+		}
+	}
+	if err := links("log.html", []byte(`<a href="a&ampB.pdf"><img srcset="a&ampB.pdf 1x">`), map[string]bool{"a&ampB.pdf": true}); err != nil {
+		t.Fatal("lost literal ampersand prefix", err)
+	}
+}
+
 func TestEvidenceBaseAndXLink(t *testing.T) {
 	paths := map[string]bool{"scan.pdf": true}
 	for _, name := range []string{"log.html", "log.htm", "log.md"} {

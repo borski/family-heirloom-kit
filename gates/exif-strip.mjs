@@ -101,11 +101,11 @@ function png(bytes) {
 }
 
 // Build canonical Huffman decoders. The all-ones code is reserved for pad bits.
-function huffmanTables(data, tables) {
+function huffmanTables(data, tables, frame) {
   requireValid(data.length)
   while (data.length) {
     const id = data[0]
-    requireValid(data.length >= 17 && !(id & 0xec))
+    requireValid(data.length >= 17 && !(id & 0xec) && (frame?.kind !== 0xc0 || (id & 15) <= 1))
     const base = []
     const limit = []
     let code = 0
@@ -286,13 +286,15 @@ function jpeg(bytes) {
     if (marker === 0xfe || (marker >= 0xe0 && marker <= 0xef)) continue
     sawScan = marker === 0xda
     if (sawScan) offset = jpegScan(bytes, offset, data, frame, tables, quant, restart)
-    else if (marker === 0xc4) huffmanTables(data, tables)
+    else if (marker === 0xc4) huffmanTables(data, tables, frame)
     else if (marker === 0xdb) quantizationTables(data, quant)
     else if (marker === 0xdd) {
       requireValid(size === 4)
       restart = data.readUInt16BE()
     } else {
       requireValid(!frame && [0xc0, 0xc1, 0xc2].includes(marker))
+      // DHT may precede the frame, including tables no scan selects.
+      if (marker === 0xc0) requireValid(!tables.some((table, id) => table && (id & 15) > 1))
       frame = jpegFrame(data, marker)
     }
     parts.push(bytes.subarray(start, offset))

@@ -29,8 +29,9 @@ function list(value = '') {
 // Deliberately narrow front matter. Never copy a vault's raw private notes.
 export function fromVault(dir) {
   const people = []
+  const decoder = new TextDecoder('utf-8', { fatal: true })
   for (const path of notes(dir)) {
-    const note = readFileSync(path, 'utf8').replace(/^\ufeff/, '').replaceAll('\r\n', '\n')
+    const note = decoder.decode(readFileSync(path)).replaceAll('\r\n', '\n')
     const block = note.match(/^---\n([\s\S]*?)\n---(?:\n|$)/)
     if (!block) continue
     const fields = Object.create(null)

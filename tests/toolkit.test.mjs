@@ -46,6 +46,21 @@ test('the package, CLI and showcase advertise one version and document unlinked 
   for (const name of ['README.md', 'project/README.md']) expect(read(name)).toContain('\n## Work together\n')
 })
 
+test('CI runs the browser and parity checks and neither workflow persists checkout credentials', () => {
+  const steps = name => Object.values(Bun.YAML.parse(read(`.github/workflows/${name}.yml`)).jobs).flatMap(job => job.steps)
+  for (const name of ['ci', 'pages']) {
+    const checkout = steps(name).filter(step => step.uses?.startsWith('actions/checkout@'))
+    expect(checkout).not.toBeEmpty()
+    for (const step of checkout) expect(step.with['persist-credentials']).toBe(false)
+  }
+  const runs = steps('ci').map(step => step.run).filter(Boolean)
+  const discover = runs.findIndex(cmd => cmd.includes('CHROME_BIN=') && cmd.includes('GITHUB_ENV'))
+  expect(discover).toBeGreaterThanOrEqual(0)
+  expect(runs[discover]).toContain('command -v google-chrome')
+  expect(runs[discover]).toContain('command -v chromium')
+  expect(runs.indexOf('bun run build && bun run verify:browser && make parity')).toBeGreaterThan(discover)
+})
+
 test('all raw archive entry points reject duplicate keys before a last value can grant consent', () => {
   const input = file('archive.json')
   writeFileSync(input, '{"title":"House","people":[{"id":"a","name":"Sample","living":true,"living":false}]}')
@@ -329,6 +344,24 @@ test('evidence rejects HTML base elements and checks namespaced SVG references',
   }
 })
 
+test('evidence trims only ASCII whitespace and keeps literal legacy entity prefixes in attributes', () => {
+  for (const path of ['scan.pdf', 'a&B.pdf', 'a&=B.pdf', 'a&9.pdf', 'a&.pdf']) writeFileSync(file(path), path)
+  for (const attr of ['a href', 'img src', 'object data', 'video poster', 'image xlink:href']) {
+    for (const good of [' \t\r\n\fscan.pdf\f \n', 'a&amp\x3bB.pdf', 'a&#38B.pdf', 'a&amp.pdf']) {
+      writeFileSync(file('log.html'), `<${attr}="${good}">`)
+      expect(verifyWave(dir, true)).toHaveLength(6)
+    }
+    for (const bad of ['\u00a0scan.pdf', 'scan.pdf\u00a0', '&nbsp\x3bscan.pdf', 'a&ampB.pdf', 'a&amp=B.pdf', 'a&amp9.pdf']) {
+      writeFileSync(file('log.html'), `<${attr}="${bad}">`)
+      for (const write of [false, true]) expect(() => verifyWave(dir, write)).toThrow(/link/)
+    }
+  }
+  rmSync(file('a&B.pdf'))
+  writeFileSync(file('a&ampB.pdf'), 'literal')
+  writeFileSync(file('log.html'), '<a href="a&ampB.pdf"><img srcset="a&ampB.pdf 1x">')
+  expect(verifyWave(dir, true)).toHaveLength(6)
+})
+
 test('evidence requires file URLs before resolving final slashes and dot segments', () => {
   writeFileSync(file('scan.pdf'), 'record')
   writeFileSync(file('log.md'), '[Scan](./scan.pdf?download#page)')
@@ -478,6 +511,17 @@ test('GEDCOM CLI rejects invalid UTF-8 instead of importing a replacement charac
   const invalid = run(Buffer.from([0xff]))
   expect(invalid.exitCode).not.toBe(0)
   expect(invalid.stdout).toBeEmpty()
+})
+
+test('vault CLI rejects invalid UTF-8 anywhere in a note without emitting a partial draft', () => {
+  writeFileSync(file('a.md'), '---\nname: Álvarez\n---\n')
+  for (const [prefix, byte, suffix] of [['---\nname: A', 0xff, '\n---\n'], ['---\nname: Bo\n---\n', 0xc3, ''], ['No front matter', 0x80, '']]) {
+    writeFileSync(file('b.md'), Buffer.concat([Buffer.from(prefix), Buffer.of(byte), Buffer.from(suffix)]))
+    expect(() => fromVault(dir)).toThrow()
+    const result = Bun.spawnSync([process.execPath, join(root, 'importers/from-vault.mjs'), dir])
+    expect(result.exitCode).not.toBe(0)
+    expect(result.stdout).toBeEmpty()
+  }
 })
 
 test('both importers write JSON only and restrict redirected draft permissions', () => {
@@ -818,7 +862,7 @@ test('standalone atlas checks the selected narration without reading withheld st
   await expect(buildAtlas({ ...config, voice: 'personal' })).rejects.toThrow(/first person/)
 })
 
-test('a name exposed only by the stock print stylesheet stops a book build', async () => {
+test('ejected typography is editable but unreviewed hiding and print-only leaks stop book and atlas builds', async () => {
   const config = options(['--input', file('archive.json'), '--out', file('dist')])
   writeFileSync(config.input, JSON.stringify({ title: 'House', people: [
     { id: 'a', name: 'Eva', source: 'Santos', living: false }, { id: 'b', name: 'Eva Santos', living: true }
@@ -828,8 +872,25 @@ test('a name exposed only by the stock print stylesheet stops a book build', asy
   try {
     process.chdir(dir)
     mkdirSync('book')
-    writeFileSync('book/person.html', '<p>{{.Name}} <span class="screen">from the notes of </span>{{.Source}}</p>')
-    await expect(buildBook(config)).rejects.toThrow(/Private text/)
+    const edited = read('book/print.css').replace('font-size: 31pt', 'font-size: 30pt')
+    writeFileSync('book/print.css', edited)
+    await buildBook(config)
+    expect(text('dist/book.html')).toContain('font-size: 30pt')
+    for (const extra of ['.sheet > .extra { display: none }', '@media print { .draft { visibility: hidden } }',
+      '@media screen { nav, .screen { display: none } }', '.detail:not(:has(svg)) { display: none }']) {
+      writeFileSync('book/print.css', edited + extra)
+      await expect(buildBook(config)).rejects.toThrow(/hiding selector/)
+    }
+    writeFileSync('book/print.css', edited)
+    for (const name of ['screen', 'detail']) {
+      writeFileSync('book/person.html', `<p>{{.Name}} <span class="${name}">from the notes of </span>{{.Source}}</p>`)
+      await expect(buildBook(config)).rejects.toThrow(/Private text/)
+    }
+    mkdirSync('atlas')
+    writeFileSync(config.input, JSON.stringify({ title: 'House', people: [{ id: 'a', name: 'Eva Santos', living: true }],
+      places: [{ name: 'Eva', note: 'Santos', lat: 1, lon: 2, approved: true }] }))
+    writeFileSync('atlas/stop.html', '<figure><figcaption>{{.Name}} <small>from the notes of </small>{{.Note}}</figcaption></figure>')
+    await expect(buildAtlas(config)).rejects.toThrow(/Private text/)
   } finally {
     process.chdir(cwd)
   }

@@ -111,7 +111,8 @@ test('Latin diacritics fold in both directions without changing public prose or 
 })
 
 test('Hebrew, Arabic and Cyrillic marks and tatweel fold only for matching', () => {
-  for (const pair of [['שרה', 'שָׂרָה'], ['أحمد', 'أَحْمَد'], ['أحمد', 'أحـمد'], ['Иванова', 'Ива́нова']]) {
+  for (const pair of [['שרה', 'שָׂרָה'], ['أحمد', 'أَحْمَد'], ['أحمد', 'أحـمد'], ['Иванова', 'Ива́нова'],
+    ['Фёдор', 'Федор'], ['Фёдор', 'Фе\u0308дор'], ['Фёдор Королёв', 'Федор Королев'], ['أحمد', 'احمد']]) {
     for (const [i, name] of pair.entries()) {
       const source = { title: `🍂 دَفْتَر “${pair[1 - i]}” ёлка`, privateTerms: ['ـ'], people: [{ id: 'a', name, living: true }] }
       expect(redact(source).title).toBe('🍂 دَفْتَر “[private]” ёлка')
@@ -302,6 +303,21 @@ test('legacy named entity prefixes are decoded or rejected without treating JS c
   expect(() => checkHTML('<script>const a = ok&&ready\x3b if (ok && next &&notReady) run()</script>', source)).not.toThrow()
 })
 
+test('legacy named references before alphanumerics or equals stay literal only in attributes', () => {
+  for (const suffix of ['B', 'b', '9', '=']) {
+    const text = `a&amp${suffix}.pdf`
+    expect(decodeEntities(text, true)).toBe(text)
+    expect(decodeEntities(text)).toBe(`a&${suffix}.pdf`)
+    expect(decodeEntities(`a&amp\x3b${suffix}.pdf`, true)).toBe(`a&${suffix}.pdf`)
+  }
+  expect(decodeEntities('a&amp.pdf', true)).toBe('a&.pdf')
+  expect(decodeEntities('a&#38B.pdf', true)).toBe('a&B.pdf')
+  expect(decodeEntities('&notReady', true)).toBe('&notReady')
+  const source = { people: [], privateTerms: ['A&B'] }
+  expect(() => checkHTML('<a href="A&ampB">link</a>', source)).not.toThrow()
+  expect(() => checkHTML('<a href="A&amp\x3bB">link</a>', source)).toThrow(/Private text/)
+})
+
 test('visible HTML joins inline text, skips raw-text decoding and rejects double ampersand references', () => {
   const source = { people: [], privateTerms: ['Demo Finch', 'Eva Álvarez'] }
   for (const html of ['<p>Demo <em>Finch</em></p>', '<p>De<!-- note -->mo <i title=">">F&#105\x3bnch</i></p>',
@@ -381,11 +397,47 @@ test('print projection omits screen-only and hidden subtrees together', () => {
   for (const text of [
     '<p>Eva <span class="screen">from the notes of </span>Santos</p>',
     'Eva<nav><div>draft</div></nav>Santos',
+    '<figure><figcaption>Eva <small>from the notes of </small>Santos</figcaption></figure>',
+    'Eva <span class="map-bar">draft</span>Santos',
+    'Eva <span class="detail">draft</span>Santos',
     'Eva<span class="x scr&#101\x3ben"><b>draft</b></span><span hidden>x</span>Santos',
     'Eva<span class="screen">x</span><i style="display:none">y</i><b class="draft">z</b>Santos<style>.draft{visibility:hidden}</style>',
     '<span class="screen">Eva <i hidden>draft</i>Santos</span>'
   ]) expect(() => checkHTML(text, source)).toThrow(/Private text/)
   expect(() => checkHTML('Eva <span class="screening">from the notes of </span>Santos', source)).not.toThrow()
+})
+
+test('reviewed layout selectors honor ancestors, descendants, emptiness and print scope', () => {
+  const source = { people: [], privateTerms: ['Martin', 'Eva Santos'] }
+  for (const [path, hidden, shown] of [
+    ['themes/base.css', ['Eva <nav>draft</nav>Santos', 'Eva <b class="screen">draft</b>Santos'],
+      ['Eva <b class="map-bar">draft</b>Santos']],
+    ['atlas/atlas.css', [
+      'Eva <div class="x map-bar">draft</div>Santos',
+      '<header>Mar<span><img></span>tin</header>',
+      '<figure><figcaption>Eva <small>from the notes of </small>Santos</figcaption></figure>'
+    ], ['<p>Eva <small>draft</small>Santos</p>', '<figure>Eva <b>draft</b>Santos</figure>']],
+    ['site/viewer.css', ['Mar<div class="cameos"><!-- empty --></div>tin'], ['Mar<div class="cameos"> </div>tin']],
+    ['book/print.css', [
+      'Eva <span class="x de&#116\x3bail"><b>draft</b></span>Santos',
+      '<section class="chapter">Eva <div hidden>x</div><figure>draft</figure>Santos</section>',
+      '<article class="sheet">Eva <header>draft</header>Santos<div class="cover"></div></article>',
+      '<article class="sheet"><div class="opener"></div>Eva <footer>draft</footer>Santos</article>',
+      '<article class="sheet">Eva <aside>draft<p></p><small></small></aside>Santos</article>',
+      '<article class="sheet">Mar<p></p><blockquote></blockquote><div class="citation"></div><div class="portraits"></div><figcaption></figcaption>tin</article>'
+    ], [
+      'Eva <span class="detail">draft<b><img></b></span>Santos',
+      '<section class="chapter">Eva <figure><div><img></div>draft</figure>Santos</section>',
+      '<article class="sheet">Eva <header>draft</header>Santos<div><div class="cover"></div></div></article>',
+      '<article class="sheet">Eva <aside>draft<div><small>note</small></div></aside>Santos</article>',
+      '<article class="sheet">Eva <aside>draft<p><b></b></p></aside>Santos</article>',
+      '<article class="sheet">Mar<p> </p>tin</article>'
+    ]]
+  ]) {
+    const style = `<style>${readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')}</style>`
+    for (const text of hidden) expect(() => checkHTML(text + style, source)).toThrow(/Private text/)
+    for (const text of shown) expect(() => checkHTML(style + text, source)).not.toThrow()
+  }
 })
 
 test('element text and attribute values are scanned without checking structural names', () => {
@@ -647,6 +699,24 @@ test('JPEG removes APP and comments between decodable scans and consumes exactly
     for (const width of [0, 8000, 8001]) {
       photo.writeUInt16BE(width, 9)
       expect(() => stripExif(photo)).toThrow()
+    }
+  }
+})
+
+test('baseline JPEG rejects unused AC and DC destinations above one even before SOF0', () => {
+  const dqt = [255, 219, 0, 67, 0, ...Array(64).fill(1)]
+  const table = [1, ...Array(16).fill(0)]
+  const dht = [255, 196, 0, 38, 0, ...table, 16, ...table]
+  const scan = [255, 218, 0, 8, 1, 1, 0, 0, 63, 0, 63, 255, 217]
+  for (const marker of [0xc0, 0xc1]) {
+    const frame = [255, marker, 0, 11, 8, 0, 1, 0, 1, 1, 1, 17, 0]
+    for (const id of [1, 2, 3, 17, 18, 19]) {
+      const extra = [255, 196, 0, 20, id, ...table]
+      for (const parts of [[extra, frame], [frame, extra]]) {
+        const bytes = Buffer.from([255, 216, ...dqt, ...parts.flat(), ...dht, ...scan])
+        if (marker === 0xc0 && (id & 15) > 1) expect(() => stripExif(bytes)).toThrow(/damaged image/)
+        else expect(stripExif(bytes)).toEqual(bytes)
+      }
     }
   }
 })

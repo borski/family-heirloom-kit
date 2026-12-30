@@ -18,6 +18,11 @@ jobs:
         with:
           go-version-file: go.mod
       - uses: oven-sh/setup-bun@v2
+      - name: Locate Chrome or Chromium
+        run: |
+          chrome="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || command -v chromium-browser)"
+          echo "CHROME_BIN=$chrome" >> "$GITHUB_ENV"
       - run: go test -race -count=1 ./...
       - run: go vet ./...
       - run: bun test
+      - run: bun run build && bun run verify:browser && make parity

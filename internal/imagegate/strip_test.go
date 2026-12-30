@@ -151,6 +151,29 @@ func TestJPEGConsumesExactlyTheScan(t *testing.T) {
 	}
 }
 
+func TestBaselineRejectsUnusedHuffmanDestinations(t *testing.T) {
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, image.NewGray(image.Rect(0, 0, 8, 8)), nil); err != nil {
+		t.Fatal(err)
+	}
+	photo := buf.Bytes()
+	sof := bytes.Index(photo, []byte{255, 192})
+	scan := bytes.Index(photo, []byte{255, 218})
+	for _, id := range []byte{1, 2, 3, 17, 18, 19} {
+		dht := append([]byte{255, 196, 0, 20, id, 1}, make([]byte, 16)...)
+		for _, pos := range []int{sof, scan} {
+			data := bytes.Join([][]byte{photo[:pos], dht, photo[pos:]}, nil)
+			if _, err := Strip(data); (err != nil) != (id&15 > 1) {
+				t.Fatal("wrong baseline table verdict", id, pos, err)
+			}
+			data[bytes.Index(data, []byte{255, 192})+1] = 193
+			if _, err := Strip(data); err != nil {
+				t.Fatal("rejected an extended frame table", id, err)
+			}
+		}
+	}
+}
+
 func TestPNGRequiresOneCompleteIDATStream(t *testing.T) {
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {

@@ -18,8 +18,8 @@ test('Go verifies the Bun edition and both executables produce identical files',
       run(dir, cli, 'init', fixture)
       if (fixture === 'names') {
         writeFileSync(join(project, 'archive.json'), JSON.stringify({
-          title: 'The pier & the station', privateTerms: ['שרה', 'أحمد', 'Иванова'],
-          people: [{ id: 'a', name: 'Eva', living: false, bio: 'שָׂרָה, أحـمد, Ива́нова.', spouses: ['b'] },
+          title: 'The pier & the station', privateTerms: ['שרה', 'أحمد', 'Иванова', 'Фёдор', 'Фёдор Королёв'],
+          people: [{ id: 'a', name: 'Eva', living: false, bio: 'שָׂרָה, أحـمد, Ива́нова. Федор, Фе\u0308дор, Федор Королев, احمد.', spouses: ['b'] },
             { id: 'b', name: 'Rita', living: true }],
           places: [{ name: 'Harbor', note: 'Heritage road trip', approved: true, lat: .00001, lon: -1.23e-8 }]
         }))
@@ -31,6 +31,9 @@ test('Go verifies the Bun edition and both executables produce identical files',
       const go = join(project, 'dist')
       renameSync(go, bun)
       run(project, cli, 'build', ...flags)
+      if (fixture === 'names') {
+        expect(readFileSync(join(go, 'index.html'), 'utf8')).toContain('[private], [private], [private]. [private], [private], [private], [private].')
+      }
       const files = readdirSync(bun).sort()
       expect(files).toContain('.heirloom-build.json')
       expect(files).toEqual(readdirSync(go).sort())

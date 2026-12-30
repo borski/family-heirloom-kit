@@ -201,6 +201,15 @@ func save(incoming []cookie) error {
 	if err := os.Chmod(".cache", 0700); err != nil {
 		return errors.New("cannot secure private session directory")
 	}
+	// Protect standalone caches too. Never replace a project's own ignore file.
+	const ignore = ".cache/.gitignore"
+	if info, err := os.Lstat(ignore); errors.Is(err, fs.ErrNotExist) {
+		if err := safeio.Install(ignore, []byte("*\n"), nil); err != nil {
+			return errors.New("cannot protect private session cache from Git")
+		}
+	} else if err != nil || !info.Mode().IsRegular() {
+		return errors.New("expected a regular .cache/.gitignore file")
+	}
 	if err := safeio.Replace(store, append(b, '\n')); err != nil {
 		return errors.New("cannot write private session cache")
 	}

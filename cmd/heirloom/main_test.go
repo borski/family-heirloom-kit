@@ -244,10 +244,34 @@ func TestPrintGatesWithStockStyles(t *testing.T) {
 		{"id":"b","name":"Eva Santos","living":true}]}`))
 	command(t, "build")
 	command(t, "eject", "book/person.html")
-	const entry = `<p>{{.Name}} <span class="screen">from the notes of </span>{{.Source}}</p>`
-	put(t, "book/person.html", []byte(entry))
-	if err := run([]string{"build"}, io.Discard); err == nil || !strings.Contains(err.Error(), "private text") {
-		t.Fatal("missed a private name exposed only by printing", err)
+	command(t, "eject", "book/print.css")
+	edited := bytes.Replace(read(t, "book/print.css"), []byte("font-size: 31pt"), []byte("font-size: 30pt"), 1)
+	put(t, "book/print.css", edited)
+	command(t, "build")
+	command(t, "verify")
+	if !bytes.Contains(read(t, "dist/book.html"), []byte("font-size: 30pt")) {
+		t.Fatal("ignored ejected print CSS")
+	}
+	for _, extra := range []string{`.sheet > .extra { display: none }`, `@media print { .draft { visibility: hidden } }`,
+		`@media screen { nav, .screen { display: none } }`, `.detail:not(:has(svg)) { display: none }`} {
+		put(t, "book/print.css", append(edited, extra...))
+		if err := run([]string{"build"}, io.Discard); err == nil || !strings.Contains(err.Error(), "hiding selector") {
+			t.Fatal("accepted new hiding rule", extra, err)
+		}
+	}
+	put(t, "book/print.css", edited)
+	for _, class := range []string{"screen", "detail"} {
+		put(t, "book/person.html", []byte(`<p>{{.Name}} <span class="`+class+`">from the notes of </span>{{.Source}}</p>`))
+		if err := run([]string{"build"}, io.Discard); err == nil || !strings.Contains(err.Error(), "private text") {
+			t.Fatal("missed a private name in an edited book", class, err)
+		}
+	}
+	command(t, "eject", "atlas/stop.html")
+	put(t, "archive.json", []byte(`{"title":"House","people":[{"id":"a","name":"Eva Santos","living":true}],
+		"places":[{"name":"Eva","note":"Santos","lat":1,"lon":2,"approved":true}]}`))
+	put(t, "atlas/stop.html", []byte(`<figure><figcaption>{{.Name}} <small>from the notes of </small>{{.Note}}</figcaption></figure>`))
+	if err := run([]string{"atlas"}, io.Discard); err == nil || !strings.Contains(err.Error(), "private text") {
+		t.Fatal("missed a private name exposed only by atlas printing", err)
 	}
 }
 

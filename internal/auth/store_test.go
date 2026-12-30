@@ -48,6 +48,31 @@ func TestConcurrentSavesKeepEverySession(t *testing.T) {
 	}
 }
 
+func TestCacheIgnoresSessionsByDefault(t *testing.T) {
+	t.Chdir(t.TempDir())
+	const ignore = ".cache/.gitignore"
+	incoming := []cookie{{Name: "sample", Domain: "one.example"}}
+	if err := save(incoming); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Lstat(ignore); err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+		t.Fatal("expected an owner-only ignore file", err)
+	}
+	if data, err := os.ReadFile(ignore); err != nil || string(data) != "*\n" {
+		t.Fatal("cache contents could enter Git", err)
+	}
+	const custom = "# Private cache\n*\n"
+	if err := os.WriteFile(ignore, []byte(custom), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := save(incoming); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(ignore); err != nil || string(data) != custom {
+		t.Fatal("overwrote project ignore rules", err)
+	}
+}
+
 func TestImportAndStatus(t *testing.T) {
 	t.Chdir(t.TempDir())
 	if err := os.Mkdir(".cache", 0755); err != nil {

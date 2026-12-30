@@ -105,6 +105,7 @@ var tagAttribute = regexp.MustCompile(`[\s/]([^\s"'<>/=]+)(?:\s*=\s*("[^"]*"|'[^
 var ambiguousEntity = regexp.MustCompile(`&&[a-zA-Z][a-zA-Z0-9]*\x3b`)
 var cssEscape = regexp.MustCompile(`\\(?:[0-9a-fA-F]{1,6}(?:\r\n|[\t\r\n\f ])?|\r\n?|[\n\f]|.)`)
 var cssToken = regexp.MustCompile(`(?s)/\*.*?\*/|"(?:\\(?:\r\n|.)|[^"\\\n\r\f])*"|'(?:\\(?:\r\n|.)|[^'\\\n\r\f])*'|\\.`)
+var cssBlockToken = regexp.MustCompile(cssToken.String() + `|[{}]`)
 var hiddenStyle = regexp.MustCompile(`(?i)display\s*:\s*none|visibility\s*:\s*hidden`)
 var simpleSelector = regexp.MustCompile(`^[.#]?[-_\p{L}][-\p{L}\p{M}\p{N}_]*$`)
 var classSpace = regexp.MustCompile(`[ \t\r\n\f]+`)
@@ -136,20 +137,37 @@ func checkCSS(a archive.Archive, text string, approved map[string]bool) error {
 	return a.Check(string(compact))
 }
 
-// A custom theme can share a style block with reviewed layout rules. Omit
-// those exact components only from selector parsing, not the leak scan.
-var layoutStyles = func() []string {
-	var styles []string
-	for _, name := range []string{"themes/base.css", "site/viewer.css", "atlas/atlas.css", "book/print.css"} {
-		data, err := kit.Defaults.ReadFile(name)
-		if err == nil && fmt.Sprintf("%x", sha256.Sum256(data)) == vendorDigests[name] {
-			styles = append(styles, string(data))
-		}
-	}
-	return styles
-}()
+// Match reviewed hiding rules individually, including their media context.
+// Presentation edits must neither disable projection nor exempt custom CSS.
+const (
+	printNav    = `nav, .screen`
+	printAtlas  = `.map-bar, header img, figure small`
+	emptyCameos = `.cameos:empty`
+	emptySheet  = `.sheet :is(p, small, blockquote, .citation, .portraits, figcaption):empty`
+	coverEdges  = `.sheet:has(> :is(.cover,.opener)) :is(header,footer)`
+	noImage     = `.detail:not(:has(img)), .chapter figure:not(:has(img))`
+	noNotes     = `.sheet aside:not(:has(p:not(:empty),small:not(:empty)))`
+)
+
+var stockHides = map[string]bool{
+	printNav: true, printAtlas: true, // Only within @media print.
+	emptyCameos: false, emptySheet: false, coverEdges: false, noImage: false, noNotes: false,
+	`[data-theme="classic-folio"] .cover::after`: false, // Decoration, not a text subtree.
+}
 
 type hiddenSelectors map[string]bool
+
+// Standalone template fragments have no layout stylesheet yet.
+func (selectors hiddenSelectors) fragmentDefaults() {
+	for rule := range stockHides {
+		if selectors[rule] {
+			return
+		}
+	}
+	for rule := range stockHides {
+		selectors[rule] = true
+	}
+}
 
 // Read comments and quoted strings as tokens before decoding escapes. A
 // literal "/*" in generated content must not swallow a later rule. Keep
@@ -166,59 +184,128 @@ func auditCSS(css string, keepStrings bool) string {
 	}))
 }
 
-// Only simple selectors can safely be projected without a CSS engine.
-// Fail closed on nested, conditional or otherwise unparsed hiding rules.
+// Apart from the reviewed rules, project only simple top-level selectors.
+// Tokenize before decoding so braces in strings cannot change the nesting.
 func (selectors hiddenSelectors) add(css string) error {
-	if stockStyle([]byte(css)) {
-		return nil
-	}
-	for _, layout := range layoutStyles {
-		css = strings.ReplaceAll(css, layout, "\n")
-	}
-	css = auditCSS(css, false)
-	if !hiddenStyle.MatchString(css) {
+	if !hiddenStyle.MatchString(auditCSS(css, false)) {
 		return nil
 	}
 	invalid := errors.New("unsupported CSS hiding selector")
-	start, depth := 0, 0
-	var selector string
-	for i, c := range css {
+	start := 0
+	var stack []string
+	for _, token := range cssBlockToken.FindAllStringIndex(css, -1) {
+		i := token[0]
+		c := css[i]
 		if c != '{' && c != '}' {
 			continue
 		}
-		part := css[start:i]
+		part := strings.Trim(css[start:i], " \t\r\n\f")
 		start = i + 1
-		if hiddenStyle.MatchString(part) {
-			if c != '}' || depth != 1 {
+		depth := len(stack)
+		if hiddenStyle.MatchString(auditCSS(part, false)) {
+			if c != '}' || depth == 0 {
 				return invalid
 			}
-			for item := range strings.SplitSeq(selector, ",") {
-				item = strings.Trim(item, " \t\r\n\f")
-				if !simpleSelector.MatchString(item) {
+			selector := stack[depth-1]
+			printOnly, reviewed := stockHides[selector]
+			if reviewed && part == "display: none" && (!printOnly && depth == 1 ||
+				printOnly && depth == 2 && stack[0] == "@media print") {
+				selectors[selector] = true
+			} else {
+				if depth != 1 {
 					return invalid
 				}
-				if item[0] != '.' && item[0] != '#' {
-					item = strings.ToLower(item)
+				for item := range strings.SplitSeq(auditCSS(selector, false), ",") {
+					item = strings.Trim(item, " \t\r\n\f")
+					if !simpleSelector.MatchString(item) {
+						return invalid
+					}
+					if item[0] != '.' && item[0] != '#' {
+						item = strings.ToLower(item)
+					}
+					selectors[item] = true
 				}
-				selectors[item] = true
 			}
 		}
 		if c == '{' {
-			if depth == 0 {
-				selector = part
-			}
-			depth++
+			stack = append(stack, part)
 		} else {
-			depth--
-			if depth < 0 {
+			if depth == 0 {
 				return invalid
 			}
+			stack = stack[:depth-1]
 		}
 	}
-	if depth != 0 || hiddenStyle.MatchString(css[start:]) {
+	if len(stack) != 0 || hiddenStyle.MatchString(auditCSS(css[start:], false)) {
 		return invalid
 	}
 	return nil
+}
+
+func hasClass(node *htmltoken.Node, name string) bool {
+	for _, attr := range node.Attr {
+		if attr.Key == "class" && slices.Contains(classSpace.Split(attr.Val, -1), name) {
+			return true
+		}
+	}
+	return false
+}
+
+func cssEmpty(node *htmltoken.Node) bool {
+	for child := range node.ChildNodes() {
+		if child.Type == htmltoken.ElementNode || child.Type == htmltoken.TextNode && child.Data != "" {
+			return false
+		}
+	}
+	return true
+}
+
+func (selectors hiddenSelectors) stock(node *htmltoken.Node) (hidden, screenOnly bool) {
+	name := node.Data
+	screenOnly = selectors[printNav] && (name == "nav" || hasClass(node, "screen")) ||
+		selectors[printAtlas] && hasClass(node, "map-bar")
+	needsImage := selectors[noImage] && hasClass(node, "detail")
+	inSheet := false
+	for parent := range node.Ancestors() {
+		if selectors[printAtlas] && (name == "small" && parent.Data == "figure" || name == "img" && parent.Data == "header") {
+			screenOnly = true
+		}
+		if selectors[noImage] && name == "figure" && hasClass(parent, "chapter") {
+			needsImage = true
+		}
+		if !hasClass(parent, "sheet") {
+			continue
+		}
+		inSheet = true
+		if selectors[coverEdges] && (name == "header" || name == "footer") {
+			for child := range parent.ChildNodes() {
+				if hasClass(child, "cover") || hasClass(child, "opener") {
+					return true, screenOnly
+				}
+			}
+		}
+	}
+	if selectors[emptyCameos] && hasClass(node, "cameos") || inSheet && selectors[emptySheet] &&
+		(name == "p" || name == "small" || name == "blockquote" || name == "figcaption" || hasClass(node, "citation") || hasClass(node, "portraits")) {
+		if cssEmpty(node) {
+			return true, screenOnly
+		}
+	}
+	needsNotes := selectors[noNotes] && inSheet && name == "aside"
+	if needsImage || needsNotes {
+		for child := range node.Descendants() {
+			if child.Type != htmltoken.ElementNode {
+				continue
+			}
+			if child.Data == "img" {
+				needsImage = false
+			}
+			if (child.Data == "p" || child.Data == "small") && !cssEmpty(child) {
+				needsNotes = false
+			}
+		}
+	}
+	return needsImage || needsNotes, screenOnly
 }
 
 // Only the exact stripped plate bytes are exempt from text checks. Inspect
@@ -336,8 +423,8 @@ func (p *textProjection) add(text string) {
 	p.WriteString(text)
 }
 
-// Inspect complete, screen and print text. Hidden subtrees don't interrupt
-// adjacent text, and the stock print rules also omit nav and .screen.
+// Inspect complete, screen and print text. Omitted subtrees don't interrupt
+// adjacent rendered text, even when the hidden element is a block.
 func checkMarkup(a archive.Archive, data []byte, approved map[string]bool) error {
 	// The tree builder understands foreign content. A bare tokenizer treats
 	// an SVG script or title as HTML raw text and can miss later text nodes.
@@ -364,6 +451,7 @@ func checkMarkup(a archive.Archive, data []byte, approved map[string]bool) error
 			return err
 		}
 	}
+	selectors.fragmentDefaults()
 	var all, visible, printed textProjection
 	var visit func(*htmltoken.Node, bool, bool) error
 	visit = func(node *htmltoken.Node, hidden, screenOnly bool) error {
@@ -391,8 +479,9 @@ func checkMarkup(a archive.Archive, data []byte, approved map[string]bool) error
 			default:
 				block = true
 			}
-			hidden = hidden || selectors[strings.ToLower(node.Data)]
-			screenOnly = screenOnly || node.Data == "nav"
+			stockHidden, printHidden := selectors.stock(node)
+			hidden = hidden || stockHidden || selectors[strings.ToLower(node.Data)]
+			screenOnly = screenOnly || printHidden
 			for _, attr := range node.Attr {
 				value, err := withoutPixels([]byte(attr.Val), approved)
 				if err != nil {
@@ -407,7 +496,6 @@ func checkMarkup(a archive.Archive, data []byte, approved map[string]bool) error
 				case "class":
 					for _, class := range classSpace.Split(attr.Val, -1) {
 						hidden = hidden || selectors["."+class]
-						screenOnly = screenOnly || class == "screen"
 					}
 				case "hidden":
 					hidden = true

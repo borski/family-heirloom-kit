@@ -320,6 +320,9 @@ func TestPrintProjectionOmitsScreenOnlyAndHiddenSubtrees(t *testing.T) {
 	for _, text := range []string{
 		`<p>Eva <span class="screen">from the notes of </span>Santos</p>`,
 		`Eva<nav><div>draft</div></nav>Santos`,
+		`<figure><figcaption>Eva <small>from the notes of </small>Santos</figcaption></figure>`,
+		`Eva <span class="map-bar">draft</span>Santos`,
+		`Eva <span class="detail">draft</span>Santos`,
 		`Eva<span class="x scr&#101;en"><b>draft</b></span><span hidden>x</span>Santos`,
 		`Eva<span class="screen">x</span><i style="display:none">y</i><b class="draft">z</b>Santos<style>.draft{visibility:hidden}</style>`,
 		`<span class="screen">Eva <i hidden>draft</i>Santos</span>`,
@@ -330,6 +333,63 @@ func TestPrintProjectionOmitsScreenOnlyAndHiddenSubtrees(t *testing.T) {
 	}
 	if err := checkMarkup(a, []byte(`Eva <span class="screening">from the notes of </span>Santos`), nil); err != nil {
 		t.Fatal("removed visible text", err)
+	}
+}
+
+func TestReviewedLayoutHidingRules(t *testing.T) {
+	a, err := archive.Read([]byte(`{"title":"House","privateTerms":["Martin"],"people":[{"id":"a","name":"Eva Santos","living":true}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := assets.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	for _, layout := range []struct {
+		path          string
+		hidden, shown []string
+	}{
+		{"themes/base.css", []string{`Eva <nav>draft</nav>Santos`, `Eva <b class="screen">draft</b>Santos`},
+			[]string{`Eva <b class="map-bar">draft</b>Santos`}},
+		{"atlas/atlas.css", []string{
+			`Eva <div class="x map-bar">draft</div>Santos`,
+			`<header>Mar<span><img></span>tin</header>`,
+			`<figure><figcaption>Eva <small>from the notes of </small>Santos</figcaption></figure>`,
+		}, []string{`<p>Eva <small>draft</small>Santos</p>`, `<figure>Eva <b>draft</b>Santos</figure>`}},
+		{"site/viewer.css", []string{`Mar<div class="cameos"><!-- empty --></div>tin`},
+			[]string{`Mar<div class="cameos"> </div>tin`}},
+		{"book/print.css", []string{
+			`Eva <span class="x de&#116;ail"><b>draft</b></span>Santos`,
+			`<section class="chapter">Eva <div hidden>x</div><figure>draft</figure>Santos</section>`,
+			`<article class="sheet">Eva <header>draft</header>Santos<div class="cover"></div></article>`,
+			`<article class="sheet"><div class="opener"></div>Eva <footer>draft</footer>Santos</article>`,
+			`<article class="sheet">Eva <aside>draft<p></p><small></small></aside>Santos</article>`,
+			`<article class="sheet">Mar<p></p><blockquote></blockquote><div class="citation"></div><div class="portraits"></div><figcaption></figcaption>tin</article>`,
+		}, []string{
+			`Eva <span class="detail">draft<b><img></b></span>Santos`,
+			`<section class="chapter">Eva <figure><div><img></div>draft</figure>Santos</section>`,
+			`<article class="sheet">Eva <header>draft</header>Santos<div><div class="cover"></div></div></article>`,
+			`<article class="sheet">Eva <aside>draft<div><small>note</small></div></aside>Santos</article>`,
+			`<article class="sheet">Eva <aside>draft<p><b></b></p></aside>Santos</article>`,
+			`<article class="sheet">Mar<p> </p>tin</article>`,
+		}},
+	} {
+		raw, err := l.Read(layout.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		style := "<style>" + string(raw) + "</style>"
+		for _, text := range layout.hidden {
+			if err := checkMarkup(a, []byte(text+style), nil); err == nil || !strings.Contains(err.Error(), "private text") {
+				t.Fatal("missed layout omission", layout.path, text, err)
+			}
+		}
+		for _, text := range layout.shown {
+			if err := checkMarkup(a, []byte(style+text), nil); err != nil {
+				t.Fatal("removed visible text", layout.path, text, err)
+			}
+		}
 	}
 }
 

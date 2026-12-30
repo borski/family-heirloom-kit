@@ -15,7 +15,9 @@ let lang = 'en'
 const bilingual = JSON.stringify(data).includes('"es":')
 const count = n => String(n).padStart(2, '0')
 let disposeGlobe
+let activeStop
 let activePlate = 0
+let activeBox = 0
 const tr = (en, es) => lang === 'en' ? en : es
 const local = value => typeof value === 'string' ? value : value?.[lang] ?? value?.en ?? ''
 function safe(text) {
@@ -121,7 +123,7 @@ function scan(plate, n) {
   const caption = safe(local(plate.caption))
   return `<figure><div class="reader"><img src="${plate.src}" alt="">
     ${plate.boxes.map(({ rect: [x, y, w, h] }, i) => `<button data-plate="${n}" data-box="${i}"
-      class="${i ? '' : 'active'}" aria-label="${tr('Detail', 'Detalle')} ${i + 1}" style="left:${x}%\x3btop:${y}%\x3bwidth:${w}%\x3bheight:${h}%"><b>${i + 1}</b></button>`).join('')}
+      class="${i === activeBox ? 'active' : ''}" aria-label="${tr('Detail', 'Detalle')} ${i + 1}" style="left:${x}%\x3btop:${y}%\x3bwidth:${w}%\x3bheight:${h}%"><b>${i + 1}</b></button>`).join('')}
     </div><figcaption>${caption}</figcaption></figure>`
 }
 
@@ -134,7 +136,7 @@ function gallery() {
     <h2>${safe(local(plate.caption))}</h2>
     <p>${subjects.length ? tr('Related biographies: ', 'Biografías relacionadas: ') : ''}${subjects.map(id => `<a href="#${id}">${name(id)}</a>`).join(' · ')}</p>
     ${plate.boxes.length ? `<small>${tr('Hover, tap or focus a numbered frame.', 'Toca o enfoca un recuadro numerado.')}</small>
-    <p class="notes" aria-live="polite">${safe(local(plate.boxes[0].text))}</p>` : ''}
+    <p class="notes" aria-live="polite">${safe(local(plate.boxes[activeBox].text))}</p>` : ''}
     <div class="plate-index">${data.plates.map((p, i) => `<button data-pick="${i}" aria-pressed="${activePlate === i}">
       <b>${count(i + 1)}</b> ${safe(local(p.caption))}</button>`).join('')}</div></div></div>`
 }
@@ -142,6 +144,7 @@ function gallery() {
 function bindGallery() {
   for (const pick of document.querySelectorAll('[data-pick]')) {
     pick.onclick = () => {
+      if (activePlate !== +pick.dataset.pick) activeBox = 0
       activePlate = +pick.dataset.pick
       document.querySelector('#gallery').outerHTML = gallery()
       bindGallery()
@@ -150,9 +153,10 @@ function bindGallery() {
   }
   for (const box of document.querySelectorAll('[data-box]')) {
     box.onfocus = box.onmouseenter = box.onclick = () => {
+      activeBox = +box.dataset.box
       document.querySelector('.reader .active')?.classList.remove('active')
       box.classList.add('active')
-      document.querySelector('.notes').textContent = local(data.plates[box.dataset.plate].boxes[box.dataset.box].text)
+      document.querySelector('.notes').textContent = local(data.plates[activePlate].boxes[activeBox].text)
     }
   }
 }
@@ -252,9 +256,10 @@ function render() {
       pin.setAttribute('aria-label', pin.title)
     }
     disposeGlobe = mountGlobe(host, data.places, i => {
+      activeStop = i
       fly.value = i
       document.querySelector('#place-note').textContent = local(data.places[i].note)
-    })
+    }, activeStop)
     fly.onchange = () => pins[+fly.value].click()
   }
 }

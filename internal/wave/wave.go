@@ -123,7 +123,7 @@ func links(name string, data []byte, paths map[string]bool) error {
 			return fmt.Errorf("HTML base element changes evidence links in %s", name)
 		}
 		for _, attr := range tag.Attr {
-			value := strings.TrimSpace(attr.Val)
+			value := strings.Trim(attr.Val, " \t\r\n\f")
 			switch attr.Key {
 			case "srcset":
 				urls = append(urls, candidates(attr.Val)...)

@@ -26,11 +26,11 @@ function auditPrintImages(html, plates) {
       for (const [key, value] of tag.attributes) {
         if (['srcset', 'imagesrcset', 'poster', 'background'].includes(key)) throw invalid
         if (key === 'src') {
-          if (tag.tagName !== 'img' || hasSource || !approved.has(decodeEntities(value))) throw invalid
+          if (tag.tagName !== 'img' || hasSource || !approved.has(decodeEntities(value, true))) throw invalid
           hasSource = true
         }
-        if ((key === 'href' || key === 'xlink:href') && tag.tagName !== 'a' && !decodeEntities(value).startsWith('#')) throw invalid
-        if (cssAttribute(key)) checkCSS(decodeEntities(value))
+        if ((key === 'href' || key === 'xlink:href') && tag.tagName !== 'a' && !decodeEntities(value, true).startsWith('#')) throw invalid
+        if (cssAttribute(key)) checkCSS(decodeEntities(value, true))
       }
       if (tag.tagName === 'img' && !hasSource) throw invalid
     }

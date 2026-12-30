@@ -132,8 +132,7 @@ func foldMatch(s string) (string, []int) {
 			continue
 		}
 		offsets[text.Len()] = i
-		latin := unicode.Is(unicode.Latin, r)
-		foldMarks = unicode.IsLetter(r) && (latin || unicode.In(r, unicode.Hebrew, unicode.Arabic, unicode.Cyrillic))
+		foldMarks = unicode.IsLetter(r) && unicode.In(r, unicode.Latin, unicode.Hebrew, unicode.Arabic, unicode.Cyrillic)
 		if r >= utf8.RuneSelf {
 			switch {
 			case strings.ContainsRune("’‘ʼ′´ʻʽ‛׳ꞌ", r):
@@ -144,7 +143,7 @@ func foldMatch(s string) (string, []int) {
 				r = '-'
 			case r == 'ı':
 				r = 'i'
-			case latin:
+			case foldMarks:
 				r, _ = utf8.DecodeRuneInString(norm.NFD.String(string(r)))
 			}
 		}

@@ -1,5 +1,5 @@
 // The sphere and the offline fallback use the same public domain land outlines.
-function mountGlobe(host, places, describe) {
+function mountGlobe(host, places, describe, initial) {
   const canvas = host.querySelector('canvas')
   const buttons = [...host.querySelectorAll('button')]
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -9,7 +9,7 @@ function mountGlobe(host, places, describe) {
   } catch {
     // Some browser privacy policies block creation instead of returning null.
   }
-  let selected = 0
+  let selected = initial ?? 0
   function choose(i) {
     selected = i
     buttons.forEach((button, index) => button.setAttribute('aria-pressed', index === i))
@@ -120,9 +120,9 @@ function mountGlobe(host, places, describe) {
     earth.add(bead)
     arcs.push({ curve, bead })
   }
-  const mean = points.reduce((acc, p) => acc.add(p), new T.Vector3()).normalize()
-  let lon = Math.atan2(mean.x, mean.z)
-  let lat = Math.asin(mean.y)
+  const center = points[initial] ?? points.reduce((acc, p) => acc.add(p), new T.Vector3()).normalize()
+  let lon = Math.atan2(center.x, center.z)
+  let lat = Math.asin(center.y)
   let goalLon = lon
   let goalLat = lat
   let dragging
@@ -222,7 +222,7 @@ function mountGlobe(host, places, describe) {
     dispose()
     fallback()
   }, { once: true })
-  choose(0)
+  choose(selected)
   schedule()
   return dispose
 }

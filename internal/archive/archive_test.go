@@ -192,7 +192,10 @@ func TestSurnameEquivalenceInBothDirections(t *testing.T) {
 }
 
 func TestMarksAndTatweelOnlyFoldForMatching(t *testing.T) {
-	for _, pair := range [][2]string{{"שרה", "שָׂרָה"}, {"أحمد", "أَحْمَد"}, {"أحمد", "أحـمد"}, {"Иванова", "Ива́нова"}} {
+	for _, pair := range [][2]string{
+		{"שרה", "שָׂרָה"}, {"أحمد", "أَحْمَد"}, {"أحمد", "أحـمد"}, {"Иванова", "Ива́нова"},
+		{"Фёдор", "Федор"}, {"Фёдор", "Фе\u0308дор"}, {"Фёдор Королёв", "Федор Королев"}, {"أحمد", "احمد"},
+	} {
 		for i, name := range pair {
 			text := "🍂 دَفْتَر “" + pair[1-i] + "” ёлка"
 			a, err := Read([]byte(`{"title":"` + text + `","privateTerms":["ـ"],"people":[{"id":"a","name":"` + name + `","living":true}]}`))
@@ -622,6 +625,21 @@ func TestVault(t *testing.T) {
 	a, err := Read(data)
 	if err != nil || len(a.People) != 2 || !a.People[1].Living || a.People[0].Died != 1890 || a.People[1].Parents[0] != "p1" {
 		t.Fatal("vault did not preserve links or life status", err)
+	}
+}
+
+func TestVaultRequiresUTF8ThroughoutEveryNote(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a.md"), []byte("---\nname: Álvarez\n---\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, note := range []string{"---\nname: A\xff\n---\n", "---\nname: Bo\n---\n\xc3", "No front matter\x80"} {
+		if err := os.WriteFile(filepath.Join(dir, "b.md"), []byte(note), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if data, err := ImportVault(dir); err == nil || !strings.Contains(err.Error(), "UTF-8") || len(data) != 0 {
+			t.Fatal("accepted a lossy vault import", err)
+		}
 	}
 }
 

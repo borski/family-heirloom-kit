@@ -55,7 +55,7 @@ func (f *jpegFrame) segment(marker byte, p []byte) bool {
 		}
 	case 0xc4:
 		for len(p) > 0 {
-			if len(p) < 17 || p[0]&0xec != 0 {
+			if len(p) < 17 || p[0]&0xec != 0 || f.kind == 0xc0 && p[0]&15 > 1 {
 				return false
 			}
 			id := p[0]
@@ -88,6 +88,14 @@ func (f *jpegFrame) segment(marker byte, p []byte) bool {
 			return false
 		}
 		f.kind = marker
+		// DHT may precede the frame. Baseline permits only destinations 0 and 1.
+		if marker == 0xc0 {
+			for id, table := range f.tables {
+				if table != nil && id&15 > 1 {
+					return false
+				}
+			}
+		}
 		f.height, f.width = int(binary.BigEndian.Uint16(p[1:])), int(binary.BigEndian.Uint16(p[3:]))
 		if f.height == 0 || f.width == 0 || f.width > 80_000_000/f.height {
 			return false

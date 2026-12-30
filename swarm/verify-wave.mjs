@@ -58,9 +58,9 @@ function* references(text) {
       if (tag.tagName === 'base') throw new Error('HTML base element changes evidence links')
       for (const [key, value] of tag.attributes) {
         if (key === 'srcset' || (tag.tagName === 'link' && key === 'imagesrcset')) {
-          for (const url of candidates(decodeEntities(value))) urls.push(url)
+          for (const url of candidates(decodeEntities(value, true))) urls.push(url)
         } else if (['src', 'href', 'xlink:href', 'poster'].includes(key) || (tag.tagName === 'object' && key === 'data')) {
-          urls.push(decodeEntities(value).trim())
+          urls.push(decodeEntities(value, true).replace(/^[ \t\r\n\f]+|[ \t\r\n\f]+$/g, ''))
         }
       }
     }

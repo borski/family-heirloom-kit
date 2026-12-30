@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
 import vendor from '../lib/vendor.json'
 
 // Unknown life status stays private. Relationships use fresh keys, never source IDs.
@@ -21,14 +20,13 @@ function foldMatch(text, offsets) {
   for (const c of text) {
     if (c !== '\u0640' && !(foldMarks && /\p{M}/u.test(c))) {
       if (offsets) offsets[folded.length] = index
-      const latin = /\p{Script=Latin}/u.test(c)
-      foldMarks = /\p{L}/u.test(c) && (latin || /[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Cyrillic}]/u.test(c))
+      foldMarks = /\p{L}/u.test(c) && /[\p{Script=Latin}\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Cyrillic}]/u.test(c)
       if (c.charCodeAt(0) < 128) folded += c
       else if ("’‘ʼ′´ʻʽ‛׳ꞌ".includes(c)) folded += "'"
       else if ('“”„‟″״«»'.includes(c)) folded += '"'
       else if ('‐‑‒\u2013\u2014―−'.includes(c)) folded += '-'
       else if (c === 'ı') folded += 'i'
-      else folded += latin ? c.normalize('NFD').replace(/\p{M}/gu, '') : c
+      else folded += foldMarks ? c.normalize('NFD').replace(/\p{M}/gu, '') : c
     }
     index += c.length
   }
@@ -54,6 +52,7 @@ const styles = new Set(Object.entries(vendor).filter(([key]) => key.startsWith('
 const stockStyle = css => styles.has(createHash('sha256').update(css).digest('hex'))
 const hiddenStyle = /display\s*:\s*none|visibility\s*:\s*hidden/i
 const cssToken = /\/\*.*?\*\/|"(?:\\(?:\r\n|.)|[^"\\\n\r\f])*"|'(?:\\(?:\r\n|.)|[^'\\\n\r\f])*'|\\./gs
+const cssBlockToken = new RegExp(cssToken.source + '|[{}]', 'gs')
 // Strip comments before decoding escapes. Keep quoted URLs for the print
 // audit, but not strings that look like selectors.
 export function auditCSS(css, keepStrings = false) {
@@ -189,14 +188,17 @@ const numericReplacements = {
   0x98: 0x02dc, 0x99: 0x2122, 0x9a: 0x0161, 0x9b: 0x203a, 0x9c: 0x0153, 0x9e: 0x017e, 0x9f: 0x0178
 }
 
-export function decodeEntities(text) {
-  return text.replace(reference, (_, ref) => {
+export function decodeEntities(text, attrMode = false) {
+  return text.replace(reference, (match, ref, index) => {
     const key = ref.replace(/\x3b$/, '')
     if (key[0] === '#') {
       const n = Number(key.slice(1).replace(/^x/i, '0x'))
       if (!n || n > 0x10ffff || (n >= 0xd800 && n <= 0xdfff)) return '\ufffd'
       return String.fromCodePoint(numericReplacements[n] ?? n)
     }
+    // In attributes a legacy prefix before an ASCII alphanumeric or '='
+    // is literal, unlike the same reference in an HTML text node.
+    if (attrMode && ref === key && /[=A-Za-z0-9]/.test(text.charAt(index + match.length))) return match
     if (!Object.hasOwn(entities, key)) throw new Error('Unsupported HTML entity')
     return entities[key]
   })
@@ -221,10 +223,10 @@ function viewerIsland(html, expected, source, approved, full) {
         tag.removeAttribute('id')
       }
       afterBody = tag.tagName === 'body'
-      if (!ids.some(([, value]) => decodeEntities(value) === 'archive')) return
+      if (!ids.some(([, value]) => decodeEntities(value, true) === 'archive')) return
       const types = attributes.filter(([key]) => key === 'type')
       if (found || tag.tagName !== 'script' || tag.selfClosing || tag.hasAttribute('src') ||
-        ids.length !== 1 || types.length !== 1 || decodeEntities(types[0][1]).toLowerCase() !== 'application/json') throw invalid
+        ids.length !== 1 || types.length !== 1 || decodeEntities(types[0][1], true).toLowerCase() !== 'application/json') throw invalid
       found = active = true
       tag.onEndTag(() => { active = false })
       // Keep both tags, including all of their attributes, in the leak scan.
@@ -276,47 +278,78 @@ export function atlasProjection(path, template) {
     part[0] + (part.match(/\{\{\.\w+\}\}/g) ?? []).join(' ') + part.at(-1))
 }
 
-// A custom theme may share its style block with reviewed layout rules.
-// These components are exempt only from selector parsing, not leak checks.
-let layouts
+// Review each hiding rule in its own media context. Changing typography
+// elsewhere in the layout must not affect how these selectors are parsed.
+const printNav = 'nav, .screen'
+const printAtlas = '.map-bar, header img, figure small'
+const emptyCameos = '.cameos:empty'
+const emptySheet = '.sheet :is(p, small, blockquote, .citation, .portraits, figcaption):empty'
+const coverEdges = '.sheet:has(> :is(.cover,.opener)) :is(header,footer)'
+const noImage = '.detail:not(:has(img)), .chapter figure:not(:has(img))'
+const noNotes = '.sheet aside:not(:has(p:not(:empty),small:not(:empty)))'
+const stockHides = new Map([
+  [printNav, true], [printAtlas, true], // Only within @media print.
+  [emptyCameos, false], [emptySheet, false], [coverEdges, false], [noImage, false], [noNotes, false],
+  ['[data-theme="classic-folio"] .cover::after', false] // Decoration, not a text subtree.
+])
+
 function addSelectors(selectors, css) {
-  if (stockStyle(css)) return
-  layouts ??= ['themes/base.css', 'site/viewer.css', 'atlas/atlas.css', 'book/print.css'].flatMap(path => {
-    const bytes = readFileSync(new URL(`../${path}`, import.meta.url))
-    return createHash('sha256').update(bytes).digest('hex') === vendor[path] ? [bytes.toString('utf8')] : []
-  })
-  for (const layout of layouts) css = css.replaceAll(layout, '\n')
-  css = auditCSS(css)
-  if (!hiddenStyle.test(css)) return
+  if (!hiddenStyle.test(auditCSS(css))) return
   const invalid = new Error('Unsupported CSS hiding selector')
+  const trim = value => value.replace(/^[ \t\r\n\f]+|[ \t\r\n\f]+$/g, '')
+  const stack = []
   let start = 0
-  let depth = 0
-  let selector = ''
-  for (const { index, 0: brace } of css.matchAll(/[{}]/g)) {
-    const part = css.slice(start, index)
+  for (const { index, 0: brace } of css.matchAll(cssBlockToken)) {
+    if (brace !== '{' && brace !== '}') continue
+    const part = trim(css.slice(start, index))
     start = index + 1
-    if (hiddenStyle.test(part)) {
-      if (brace !== '}' || depth !== 1) throw invalid
-      for (const entry of selector.split(',')) {
-        const item = entry.replace(/^[ \t\r\n\f]+|[ \t\r\n\f]+$/g, '')
-        if (!/^[.#]?[-_\p{L}][-\p{L}\p{M}\p{N}_]*$/u.test(item)) throw invalid
-        selectors.add(/^[.#]/.test(item) ? item : item.toLowerCase())
+    if (hiddenStyle.test(auditCSS(part))) {
+      if (brace !== '}' || !stack.length) throw invalid
+      const selector = stack.at(-1)
+      const printOnly = stockHides.get(selector)
+      if (part === 'display: none' && ((printOnly === false && stack.length === 1) ||
+          (printOnly && stack.length === 2 && stack[0] === '@media print'))) {
+        selectors.add(selector)
+      } else {
+        if (stack.length !== 1) throw invalid
+        for (const entry of auditCSS(selector).split(',')) {
+          const item = trim(entry)
+          if (!/^[.#]?[-_\p{L}][-\p{L}\p{M}\p{N}_]*$/u.test(item)) throw invalid
+          selectors.add(/^[.#]/.test(item) ? item : item.toLowerCase())
+        }
       }
     }
-    if (brace === '{') {
-      if (!depth) selector = part
-      depth++
-    } else if (--depth < 0) throw invalid
+    if (brace === '{') stack.push(part)
+    else if (stack.pop() === undefined) throw invalid
   }
-  if (depth || hiddenStyle.test(css.slice(start))) throw invalid
+  if (stack.length || hiddenStyle.test(auditCSS(css.slice(start)))) throw invalid
 }
 
-// Collect rules before projecting text. A style block can follow its target.
-function hiddenSelectors(html, source, approved) {
+// Collect styles and the structural facts needed for :empty and :has before
+// projecting any text. A matching image or cover can follow its target.
+function layoutInfo(html, source, approved) {
   const selectors = new Set()
+  const nodes = []
+  let parent
   let css = ''
   let foreign = false
-  new HTMLRewriter().on('style', {
+  new HTMLRewriter().on('*', {
+    element(tag) {
+      const classes = decodeEntities(tag.getAttribute('class') ?? '', true).split(/[ \t\r\n\f]+/)
+      const node = { name: tag.tagName, classes, parent, empty: true }
+      nodes.push(node)
+      if (parent) {
+        parent.empty = false
+        if (classes.includes('cover') || classes.includes('opener')) parent.cover = true
+      }
+      if (tag.canHaveContent) {
+        parent = node
+        tag.onEndTag(() => { parent = node.parent })
+      }
+    }
+  }).onDocument({
+    text(chunk) { if (parent && chunk.text) parent.empty = false }
+  }).on('style', {
     element(tag) { foreign = tag.namespaceURI !== 'http://www.w3.org/1999/xhtml' },
     text(chunk) {
       css += chunk.text
@@ -328,18 +361,48 @@ function hiddenSelectors(html, source, approved) {
       }
     }
   }).transform(html)
-  return selectors
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    const node = nodes[i]
+    if (!node.parent) continue
+    if (node.image || node.name === 'img') node.parent.image = true
+    if (node.notes || (!node.empty && (node.name === 'p' || node.name === 'small'))) node.parent.notes = true
+  }
+  // Standalone template fragments have no layout stylesheet yet.
+  if (![...stockHides.keys()].some(rule => selectors.has(rule))) {
+    for (const rule of stockHides.keys()) selectors.add(rule)
+  }
+  return { selectors, nodes }
+}
+
+function stockVisibility(node, selectors) {
+  const { name, classes } = node
+  let omitPrint = (selectors.has(printNav) && (name === 'nav' || classes.includes('screen'))) ||
+    (selectors.has(printAtlas) && classes.includes('map-bar'))
+  let hide = (selectors.has(emptyCameos) && classes.includes('cameos') && node.empty) ||
+    (selectors.has(noImage) && classes.includes('detail') && !node.image)
+  for (let parent = node.parent; parent; parent = parent.parent) {
+    if (selectors.has(printAtlas) && ((name === 'small' && parent.name === 'figure') ||
+        (name === 'img' && parent.name === 'header'))) omitPrint = true
+    if (selectors.has(noImage) && name === 'figure' && parent.classes.includes('chapter') && !node.image) hide = true
+    if (!parent.classes.includes('sheet')) continue
+    if (selectors.has(coverEdges) && parent.cover && (name === 'header' || name === 'footer')) hide = true
+    if (selectors.has(noNotes) && name === 'aside' && !node.notes) hide = true
+    if (selectors.has(emptySheet) && node.empty && (['p', 'small', 'blockquote', 'figcaption'].includes(name) ||
+        classes.includes('citation') || classes.includes('portraits'))) hide = true
+  }
+  return { hide, omitPrint }
 }
 
 export function checkHTML(html, source, expected, plates = [], full = false) {
   const approved = new Set(plates.map(p => p.src).filter(Boolean))
   if (expected !== undefined) html = viewerIsland(html, expected, source, approved, full)
-  const selectors = hiddenSelectors(html, source, approved)
+  const { selectors, nodes } = layoutInfo(html, source, approved)
+  let index = 0
   // Inspect values, not structural names such as li and lang. Keep raw
   // spellings too, including comments and script literals.
   const fragments = []
-  function inspect(value) {
-    const decoded = decodeEntities(value)
+  function inspect(value, attrMode = false) {
+    const decoded = decodeEntities(value, attrMode)
     fragments.push(decoded)
     if (value !== decoded) fragments.push(value)
     return decoded
@@ -365,17 +428,15 @@ export function checkHTML(html, source, expected, plates = [], full = false) {
     element(tag) {
       let block = !inline.has(tag.tagName)
       const raw = tag.tagName === 'script' || tag.tagName === 'style'
-      let hide = raw || tag.tagName === 'template' || tag.hasAttribute('hidden') || selectors.has(tag.tagName)
-      // The stock print rules in themes/base.css omit these subtrees.
-      let omitPrint = tag.tagName === 'nav'
+      let { hide, omitPrint } = stockVisibility(nodes[index++], selectors)
+      hide ||= raw || tag.tagName === 'template' || tag.hasAttribute('hidden') || selectors.has(tag.tagName)
       for (const [key, value] of tag.attributes) {
         if (key === 'srcdoc') throw new Error('srcdoc is not allowed')
-        const decoded = inspect(value)
+        const decoded = inspect(value, true)
         if (key === 'id' && selectors.has('#' + decoded)) hide = true
         if (key === 'class') {
           const classes = decoded.split(/[ \t\r\n\f]+/)
           if (classes.some(name => selectors.has('.' + name))) hide = true
-          if (classes.includes('screen')) omitPrint = true
         }
         if (key === 'type' && tag.tagName === 'input' && decoded.trim().toLowerCase() === 'hidden') {
           block = false

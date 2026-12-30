@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 func draft(people []object) ([]byte, error) {
@@ -78,6 +79,9 @@ func ImportVault(dir string) ([]byte, error) {
 		data, err := os.ReadFile(name)
 		if err != nil {
 			return err
+		}
+		if !utf8.Valid(data) {
+			return errors.New("expected UTF-8 vault note")
 		}
 		note := strings.ReplaceAll(strings.TrimPrefix(string(data), "\ufeff"), "\r\n", "\n")
 		match := block.FindStringSubmatch(note)
