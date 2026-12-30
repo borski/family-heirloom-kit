@@ -66,6 +66,9 @@ func Verify(dir string, write bool) error {
 		if !entry.Type().IsRegular() || name == dir {
 			return errors.New("case must contain only regular files and directories")
 		}
+		if strings.EqualFold(entry.Name(), "manifest.json") && entry.Name() != "manifest.json" {
+			return errors.New("evidence filename conflicts with manifest.json")
+		}
 		rel, err := filepath.Rel(dir, name)
 		if err != nil {
 			return err

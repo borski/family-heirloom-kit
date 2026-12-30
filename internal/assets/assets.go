@@ -63,8 +63,18 @@ func (l Loader) Eject(target string) error {
 	return l.create(files)
 }
 
-func Init(dir string) error {
+func privateDir(dir string) error {
 	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+		return errors.New("use a private project directory, not a link")
+	}
+	return os.Chmod(dir, 0700)
+}
+
+func Init(dir string) error {
+	if err := privateDir(dir); err != nil {
 		return err
 	}
 	l, err := Open(dir)
@@ -97,7 +107,7 @@ func Init(dir string) error {
 }
 
 func InitDossier(dir string) error {
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	if err := privateDir(dir); err != nil {
 		return err
 	}
 	l, err := Open(dir)

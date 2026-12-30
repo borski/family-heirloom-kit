@@ -6,9 +6,11 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 
 	kit "github.com/borski/family-heirloom-kit"
 	"github.com/borski/family-heirloom-kit/internal/assets"
@@ -117,7 +119,13 @@ func build() error {
 func install(out string) error {
 	const target = ".checks-showcase"
 	const marker = ".heirloom-showcase"
-	if err := os.WriteFile(filepath.Join(out, marker), nil, 0600); err != nil {
+	// The public allowlist must never include a private build digest or lock.
+	if err := filepath.WalkDir(out, func(path string, entry fs.DirEntry, err error) error {
+		if err == nil && path != out && strings.HasPrefix(entry.Name(), ".") {
+			return errors.New("refusing to install a private showcase file")
+		}
+		return err
+	}); err != nil {
 		return err
 	}
 	info, err := os.Lstat(target)
@@ -128,11 +136,16 @@ func install(out string) error {
 		if mark, err := os.Lstat(filepath.Join(target, marker)); err != nil || !mark.Mode().IsRegular() {
 			return errors.New("refusing to remove an unmarked .checks-showcase directory")
 		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(out, marker), nil, 0600); err != nil {
+		return err
+	}
+	if info != nil {
 		if err := os.RemoveAll(target); err != nil {
 			return err
 		}
-	} else if !os.IsNotExist(err) {
-		return err
 	}
 	return os.Rename(out, target)
 }

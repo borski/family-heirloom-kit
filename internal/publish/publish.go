@@ -3,11 +3,14 @@ package publish
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
 	"html/template"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -22,6 +25,7 @@ import (
 	"github.com/borski/family-heirloom-kit/internal/imagegate"
 	"github.com/borski/family-heirloom-kit/internal/safeio"
 	"github.com/borski/family-heirloom-kit/internal/wave"
+	htmltoken "golang.org/x/net/html"
 )
 
 type Options struct {
@@ -29,7 +33,9 @@ type Options struct {
 	Strip, Write      bool
 }
 
-var outputs = []string{"index.html", "full.html", "book.html", "book.pdf", "atlas.html", "atlas.js", "family.ged", "viewer.js", "globe.js", "_worker.js"}
+const binding = ".heirloom-build.json"
+
+var outputs = []string{"index.html", "full.html", "book.html", "book.pdf", binding, "atlas.html", "atlas.js", "family.ged", "viewer.js", "globe.js", "_worker.js"}
 
 func existing(out string) ([]string, error) {
 	info, err := os.Lstat(out)
@@ -87,51 +93,95 @@ func images(a archive.Archive, dir string, verify, strip bool) ([]string, error)
 	return src, errors.Join(issues...)
 }
 
-var viewerData = regexp.MustCompile(`(?i)<script\b[^>]*\sid\s*=\s*["']archive["'][^>]*>`)
-var jsonScript = regexp.MustCompile(`(?i)\stype\s*=\s*["']application/json["']`)
 var pageTheme = regexp.MustCompile(`<html\b[^>]*\bdata-theme="([^"]+)"`)
-var plateSource = regexp.MustCompile(`<img src="data:image/(?:jpeg|png)\x3bbase64,`)
+var imageURL = regexp.MustCompile(`(?i)data:image/`)
+var tagAttribute = regexp.MustCompile(`[\s/]([^\s"'<>/=]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]*))?`)
 
-// Omit the encoded pixels, not the image element or its caption. Avoid
-// running the print and text regexes over megabytes of photographic data.
-func withoutPixels(data []byte) []byte {
+// Only the exact stripped plate bytes are exempt from text checks. Inspect
+// every URL, including CSS, alternate attributes and entity-encoded prefixes.
+func withoutPixels(data []byte, approved map[string]bool) ([]byte, error) {
 	var compact bytes.Buffer
+	invalid := errors.New("unapproved inline image")
 	for {
-		prefix := plateSource.FindIndex(data)
-		if prefix == nil {
-			break
+		start := bytes.Index(data, []byte("data:image/"))
+		if start < 0 {
+			start = len(data)
 		}
-		end := bytes.IndexByte(data[prefix[1]:], '"')
+		if imageURL.MatchString(html.UnescapeString(string(data[:start]))) {
+			return nil, invalid
+		}
+		compact.Write(data[:start])
+		if start == len(data) {
+			return compact.Bytes(), nil
+		}
+		data = data[start:]
+		end := bytes.IndexAny(data, `"'<>`+"`)")
 		if end < 0 {
-			break
+			end = len(data)
 		}
-		compact.Write(data[:prefix[1]])
-		encoded := data[prefix[1] : prefix[1]+end]
-		// html/template escapes plus signs in attribute values. Don't give
-		// arbitrary text in an override the same exemption as encoded bytes.
-		raw := bytes.ReplaceAll(encoded, []byte("&#43\x3b"), []byte("+"))
-		if _, err := base64.StdEncoding.Decode(make([]byte, base64.StdEncoding.DecodedLen(len(raw))), raw); err != nil {
-			compact.Write(encoded)
+		raw := bytes.ReplaceAll(data[:end], []byte("&#43\x3b"), []byte("+"))
+		if !approved[string(raw)] {
+			return nil, invalid
 		}
-		data = data[prefix[1]+end:]
+		compact.Write(data[:bytes.IndexByte(data[:end], ',')+1])
+		data = data[end:]
 	}
-	if compact.Len() == 0 {
-		return data
-	}
-	compact.Write(data)
-	return compact.Bytes()
 }
 
 func viewerIsland(data []byte) (payload, rest []byte, err error) {
-	m := viewerData.FindIndex(data)
-	if m == nil || !jsonScript.Match(data[m[0]:m[1]]) {
-		return nil, nil, errors.New("missing viewer JSON island")
+	invalid := errors.New("expected one complete viewer JSON island")
+	z := htmltoken.NewTokenizer(bytes.NewReader(data))
+	var start, end, offset int
+	for {
+		kind := z.Next()
+		before := offset
+		offset += len(z.Raw())
+		switch kind {
+		case htmltoken.ErrorToken:
+			if z.Err() != io.EOF || start == 0 || end == 0 {
+				return nil, nil, invalid
+			}
+			// Preserve both tags, including every attribute, for the leak scan.
+			return bytes.TrimSpace(data[start:end]), bytes.Join([][]byte{data[:start], data[end:]}, nil), nil
+		case htmltoken.StartTagToken, htmltoken.SelfClosingTagToken:
+			// The HTML tokenizer drops duplicate keys. Count them on the
+			// original opening tag before accepting its parsed attributes.
+			var ids, types int
+			for _, attr := range tagAttribute.FindAllSubmatch(data[before:offset], -1) {
+				switch strings.ToLower(string(attr[1])) {
+				case "id":
+					ids++
+				case "type":
+					types++
+				}
+			}
+			if ids > 1 {
+				return nil, nil, invalid
+			}
+			t := z.Token()
+			var found, jsonType, external bool
+			for _, attr := range t.Attr {
+				switch attr.Key {
+				case "id":
+					found = found || strings.EqualFold(attr.Val, "archive")
+				case "type":
+					jsonType = strings.EqualFold(attr.Val, "application/json")
+				case "src":
+					external = true
+				}
+			}
+			if found {
+				if start != 0 || kind != htmltoken.StartTagToken || t.Data != "script" || ids != 1 || types != 1 || !jsonType || external {
+					return nil, nil, invalid
+				}
+				start = offset
+			}
+		case htmltoken.EndTagToken:
+			if start != 0 && end == 0 && z.Token().Data == "script" {
+				end = before
+			}
+		}
 	}
-	payload, after, ok := bytes.Cut(data[m[1]:], []byte("</script>"))
-	if !ok || viewerData.Match(after) {
-		return nil, nil, errors.New("expected one complete viewer JSON island")
-	}
-	return bytes.TrimSpace(payload), bytes.Join([][]byte{data[:m[0]], after}, nil), nil
 }
 
 func checkText(a archive.Archive, name string, data []byte) error {
@@ -146,9 +196,21 @@ func checkText(a archive.Archive, name string, data []byte) error {
 		data = rest
 	}
 	if strings.HasSuffix(name, ".html") {
-		// Image bytes are checked separately and compared to a fresh render.
-		// Random base64 digits aren't narrative dates.
-		data = withoutPixels(data)
+		compact, err := withoutPixels(data, a.ApprovedImages())
+		if err != nil {
+			return err
+		}
+		data = compact
+		switch name {
+		case "book.html":
+			if err := auditHTML(data, pageCount(a)); err != nil {
+				return err
+			}
+		case "dossier.html":
+			if err := auditHTML(data, 4); err != nil {
+				return err
+			}
+		}
 		if err := a.Check(html.UnescapeString(string(data))); err != nil {
 			return err
 		}
@@ -210,11 +272,45 @@ func freshPDF(input, out string) error {
 	return nil
 }
 
+// Bind the actual source bytes used for this build, not a later reread of
+// archive.json. Both builders write the same compact, filename-keyed JSON.
+func bookDigests(source []byte, dir string, pdf bool) ([]byte, error) {
+	hashes := map[string]string{"archive.json": fmt.Sprintf("%x", sha256.Sum256(source))}
+	for _, name := range []string{"book.html", "book.pdf"} {
+		if name == "book.pdf" && !pdf {
+			continue
+		}
+		data, err := safeio.Read(filepath.Join(dir, name))
+		if err != nil {
+			return nil, err
+		}
+		hashes[name] = fmt.Sprintf("%x", sha256.Sum256(data))
+	}
+	data, err := json.Marshal(hashes)
+	return append(data, '\n'), err
+}
+
+func verifyBinding(source []byte, out string, files []string) error {
+	pdf := slices.Contains(files, "book.pdf")
+	if !pdf && !slices.Contains(files, "book.html") && !slices.Contains(files, binding) {
+		return nil
+	}
+	want, err := bookDigests(source, out, pdf)
+	if err != nil {
+		return err
+	}
+	got, err := safeio.Read(filepath.Join(out, binding))
+	if err != nil || !bytes.Equal(got, want) {
+		return errors.New("book.html, book.pdf or archive.json does not match .heirloom-build.json, rebuild the book")
+	}
+	return nil
+}
+
 // Verify the exact reviewed edition, including images and all text outside
 // the JSON island. The viewer, atlas and book can use different themes.
 func (r renderer) verifyEdition(a archive.Archive, out string, files []string) error {
 	for _, name := range files {
-		if name == "family.ged" || name == "book.pdf" {
+		if name == "family.ged" || name == "book.pdf" || name == binding {
 			continue
 		}
 		got, err := safeio.Read(filepath.Join(out, name))
@@ -282,35 +378,7 @@ func (o Options) gates(a archive.Archive, input, out, cmd string, files []string
 		name string
 		run  func() error
 	}{
-		{"redact", func() error {
-			if err := a.Verify(); err != nil || !verify {
-				return err
-			}
-			for _, name := range files {
-				if name == "family.ged" || strings.HasSuffix(name, ".js") {
-					continue
-				}
-				data, err := safeio.Read(filepath.Join(out, name))
-				if err != nil {
-					return err
-				}
-				switch name {
-				case "book.pdf":
-					if err = freshPDF(input, out); err == nil {
-						err = auditPDF(data, pageCount(a), a.Title.EN)
-					}
-				case "book.html":
-					err = auditHTML(data, pageCount(a))
-				}
-				if err == nil && name != "book.pdf" {
-					err = checkText(a, name, data)
-				}
-				if err != nil {
-					return fmt.Errorf("%s: %w", name, err)
-				}
-			}
-			return nil
-		}},
+		{"redact", a.Verify},
 		{"exif", func() error {
 			var err error
 			src, err = images(a, input, verify, o.Strip)
@@ -349,13 +417,29 @@ func (o Options) gates(a archive.Archive, input, out, cmd string, files []string
 		})
 	}
 	wg.Wait()
-	if err := errors.Join(errs...); err != nil {
-		return a, nil, err
-	}
 	for i := range a.Plates {
 		a.Plates[i].Src = src[i]
 	}
-	return a, ged, nil
+	// The disk scan depends on the current plate allowlist from the image gate.
+	if verify {
+		for _, name := range files {
+			if !strings.HasSuffix(name, ".html") && name != "book.pdf" {
+				continue
+			}
+			data, err := safeio.Read(filepath.Join(out, name))
+			if err == nil && name == "book.pdf" {
+				if err = freshPDF(input, out); err == nil {
+					err = auditPDF(data, pageCount(a), a.Title.EN)
+				}
+			} else if err == nil {
+				err = checkText(a, name, data)
+			}
+			if err != nil {
+				errs = append(errs, fmt.Errorf("redact: %s: %w", name, err))
+			}
+		}
+	}
+	return a, ged, errors.Join(errs...)
 }
 
 func Run(cmd string, o Options) error {
@@ -366,6 +450,11 @@ func Run(cmd string, o Options) error {
 	if err != nil {
 		return err
 	}
+	lock, err := safeio.Lock(dir)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	input := dir
 	data, err := safeio.Read(filepath.Join(input, "archive.json"))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -399,6 +488,9 @@ func Run(cmd string, o Options) error {
 	defer l.Close()
 	r := renderer{Loader: l, theme: o.Theme, voice: o.Voice, templates: map[string]*template.Template{}}
 	if cmd == "verify" {
+		if err := verifyBinding(data, out, files); err != nil {
+			return err
+		}
 		return r.verifyEdition(a, out, files)
 	}
 	stage, err := os.MkdirTemp(dir, ".checks-build-*")
@@ -455,9 +547,6 @@ func Run(cmd string, o Options) error {
 		if err != nil {
 			return err
 		}
-		if err := auditHTML([]byte(book), pageCount(a)); err != nil {
-			return err
-		}
 		if err := write("book.html", []byte(book)); err != nil {
 			return err
 		}
@@ -465,6 +554,13 @@ func Run(cmd string, o Options) error {
 			if err := printBook(stage, pageCount(a), a.Title.EN); err != nil {
 				return err
 			}
+		}
+		digests, err := bookDigests(data, stage, cmd == "book")
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(stage, binding), digests, 0600); err != nil {
+			return err
 		}
 	}
 	built, err := existing(stage)

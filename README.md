@@ -89,6 +89,11 @@ the HTML files. The globe uses bundled Three.js and Natural Earth land outlines
 without a network request. A flat map takes over without WebGL. The language
 switch appears only if reviewed Spanish text is present.
 
+Keep `dist/.heirloom-build.json` private. Both builders record SHA-256 hashes
+of `archive.json`, `book.html` and any printed `book.pdf` there. Run
+`heirloom verify` after printing. If a hash is missing or different, review
+the inputs and rebuild. The hashes detect changes, not who made them.
+
 ## Remember one person
 
 ![Four pages of a fictional memorial from portrait to request letter](docs/screenshots/dossier-spread.png)
@@ -192,6 +197,8 @@ subset. It reads individual names, sex, birth and death years, parent and partne
 from family records. It treats a person as living unless it finds `DEAT Y` or
 a death with an exact year or valid calendar date. Repeated `DEAT` tags
 keep the person private for review. Check dates and alternate parents by hand.
+`RESN confidential`, `locked` and `privacy` keep details private even after
+death. Alternate names and nicknames go into `aliases`.
 It preserves the pair in a two-partner family even without children. That
 link doesn't prove a marriage. It doesn't import marriage events, notes,
 citations or media.
@@ -215,7 +222,8 @@ source: Fictional notebook, leaf 4
 ---
 ```
 
-Add notes for `b` and `c` or omit `parents`. Missing life status stays private.
+Add notes for `b` and `c` or omit `parents`. List alternate names on one line
+as `aliases: [Eva, "Álvarez, Eva"]`. Missing life status stays private.
 Review the draft against [the schema](archive.schema.json) and
 [the example](examples/demo-family/archive.json). Edit `archive.json` in
 the private project or save `private/archive.json` for the Bun workflow.

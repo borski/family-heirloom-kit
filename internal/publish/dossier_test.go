@@ -61,10 +61,11 @@ func TestMemorialCover(t *testing.T) {
 }
 
 func TestOnlyEncodedPixelsAreOmittedFromTextChecks(t *testing.T) {
-	const before = `<img src="data:image/png` + "\x3bbase64,"
-	const after = `" alt="2023"><img src="data:image/jpeg` + "\x3bbase64," + `not a photo"><img src="external">`
+	const url = "data:image/png\x3bbase64,"
+	const before = `<img src="` + url
+	const after = `" alt="2023"><img src="external">`
 	in, want := before+"2010"+after, before+after
-	if got := string(withoutPixels([]byte(in))); got != want {
+	if got, err := withoutPixels([]byte(in), map[string]bool{url + "2010": true}); err != nil || string(got) != want {
 		t.Fatal("lost an attribute, external link or malformed image", got)
 	}
 }

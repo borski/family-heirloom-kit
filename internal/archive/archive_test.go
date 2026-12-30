@@ -89,6 +89,40 @@ func TestRedactionIntervalsAndScripts(t *testing.T) {
 	}
 }
 
+func TestInvisibleSeparatorsAndShortNames(t *testing.T) {
+	a, err := Read([]byte(`{
+		"title":"Sample", "people":[{"id":"a","name":"Demo Finch","living":true}],
+		"privateTerms":["דוד","גד","عمر","علي","عز","ລາ","កខ","ကခ","ཀཁ","Bo","In\u200bside"]
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, separator := range []string{"\u00ad", "\u200b", "\u200c", "\u200d", "\u200e ", "\u200f", "\ufeff", "\v", "\u0085", "\u2028"} {
+		text := "Demo" + separator + "Finch"
+		if a.clean(text) != marker || a.Check(text) == nil {
+			t.Errorf("missed separator %q", separator)
+		}
+	}
+	for _, text := range []string{"In\u200dside", "Inside", "לדוד", "וגד", "وعمر", "بعلي", "فعز", "ກລາກ", "ចកខច", "ဂကခဂ", "གཀཁག"} {
+		if !strings.Contains(a.clean(text), marker) || a.Check(text) == nil {
+			t.Errorf("missed private term in %q", text)
+		}
+	}
+	for _, text := range []string{"aלדוד", "xوعمر", "Bo\u0331", "\u0331Bo", "Boat"} {
+		if a.clean(text) != text || a.Check(text) != nil {
+			t.Errorf("ignored a word boundary in %q", text)
+		}
+	}
+}
+
+func TestOversizedPrivateTermFailsWithoutDisclosure(t *testing.T) {
+	data := []byte(`{"title":"Example","privateTerms":["` + strings.Repeat("SensitiveFixture ", 2000) +
+		`"],"people":[{"id":"a","name":"Public","living":false}]}`)
+	if _, err := Read(data); err == nil || !strings.Contains(err.Error(), "private term") || strings.Contains(err.Error(), "SensitiveFixture") {
+		t.Fatal("expected a sanitized private-term error")
+	}
+}
+
 func TestWithheldSubjectsAndPrivateDeathYears(t *testing.T) {
 	a, err := Read([]byte(`{
 		"title":"1981 2002 North Dock The blue door Signpost Hidden ink Secreto",
@@ -259,7 +293,7 @@ func TestVaultExcludesHeadingsAndAmbiguousFields(t *testing.T) {
 	if err != nil || bytes.Contains(data, []byte("Private")) || !bytes.Contains(data, []byte("Unknown")) {
 		t.Fatal("imported a body heading", err)
 	}
-	for _, field := range []string{"living: true", "name: One\nname: Two", "born: 1e3", "died: +2014", "born: 0x10", "born: 1.0"} {
+	for _, field := range []string{"living: true", "name: One\nname: Two", "born: 1e3", "died: +2014", "born: 0x10", "born: 1.0", `aliases: ["Broken, Name]`} {
 		if _, err := load(field); err == nil {
 			t.Fatal("accepted ambiguous front matter", field)
 		}
@@ -288,5 +322,61 @@ func TestImportDeathEvidence(t *testing.T) {
 		if err != nil || a.People[0].Living != tc.living || tc.living && bytes.Contains(data, []byte(`"died"`)) {
 			t.Error("incorrect death evidence", tc.event, err)
 		}
+	}
+}
+
+func TestImportGEDCOMRestrictionsAliasesAndParentFamilies(t *testing.T) {
+	const header = "0 HEAD\n1 GEDC\n2 VERS 5.5.1\n0 @I1@ INDI\n1 NAME Primary /Name/\n2 NICK First Nick\n1 NAME Other /Name/\n2 NICK Second Nick\n1 SEX F\n1 SEX X\n1 DEAT Y\n"
+	for _, restriction := range []string{"confidential", "LOCKED", "Privacy"} {
+		data, err := ImportGEDCOM([]byte(header + "1 RESN " + restriction + "\n1 RESN none\n0 TRLR\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		source, err := validate(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		person := list(source["people"])[0].(object)
+		if person["private"] != true || person["living"] != false || person["sex"] != "U" ||
+			person["name"] != "Primary Name" || len(list(person["aliases"])) != 3 {
+			t.Fatal("lost restriction, sex or aliases")
+		}
+		a, err := Read(data)
+		if err != nil || !a.People[0].Living {
+			t.Fatal("restricted deceased record exposed", err)
+		}
+		for _, text := range []string{"Primary Name", "First Nick", "Other Name", "Second Nick"} {
+			if a.Check(text) == nil {
+				t.Fatal("missing name filter", text)
+			}
+		}
+	}
+	for _, families := range []string{
+		"0 @F1@ FAM\n1 CHIL @I1@\n0 @F2@ FAM\n1 CHIL @I1@\n",
+		"0 @F1@ FAM\n1 HUSB @I1@\n1 WIFE @I1@\n1 HUSB @I1@\n",
+	} {
+		if _, err := ImportGEDCOM([]byte(header + families + "0 TRLR\n")); err == nil {
+			t.Fatal("accepted ambiguous family records")
+		}
+	}
+}
+
+func TestVaultPreservesAliasesInLexicalOrder(t *testing.T) {
+	dir := t.TempDir()
+	for file, note := range map[string]string{
+		"Z.md": "---\nname: Person\naliases: [Blue Finch, \"Bird, Sea\", 'Old Nick']\n---\n",
+		"a.md": "---\nname: Public\nliving: false\nbio: Blue Finch and Bird, Sea met Old Nick\n---\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(note), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := ImportVault(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := Read(data)
+	if err != nil || !a.People[0].Living || a.People[1].Bio.EN != "[private] and [private] met [private]" {
+		t.Fatal("missing aliases or nonlexical note order", err)
 	}
 }

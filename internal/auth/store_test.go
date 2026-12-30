@@ -2,12 +2,31 @@ package auth
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/chromedp/cdproto/network"
 )
+
+func TestConcurrentSavesKeepEverySession(t *testing.T) {
+	t.Chdir(t.TempDir())
+	var wg sync.WaitGroup
+	for i := range 16 {
+		wg.Go(func() {
+			if err := save([]cookie{{Name: fmt.Sprintf("sample%d", i), Domain: "one.example"}}); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	var out bytes.Buffer
+	if err := Status(&out); err != nil || !strings.Contains(out.String(), "16 cookies") {
+		t.Fatal("a concurrent save lost a session", err)
+	}
+}
 
 func TestImportAndStatus(t *testing.T) {
 	t.Chdir(t.TempDir())

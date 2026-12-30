@@ -1,4 +1,5 @@
 /dist/
+/.heirloom.lock
 /heirloom
 /case/
 /.cache/

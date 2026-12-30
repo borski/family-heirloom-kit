@@ -49,8 +49,19 @@ test('only the gated atlas may load Esri imagery', async () => {
     const csp = response.headers.get('Content-Security-Policy')
     expect(csp.includes('https://server.arcgisonline.com')).toBe(['/atlas', '/atlas.html'].includes(path))
     expect(csp).toContain("default-src 'self'")
+    expect(csp).toContain("form-action 'self'")
     expect(response.headers.get('Referrer-Policy')).toBe('no-referrer')
   }
+})
+
+test('dotfiles and build metadata never reach assets, even with full-tree exposure', async () => {
+  const { send, auth, env, assets } = fixture()
+  env.EXPOSE_FULL_TREE = 'true'
+  for (const path of ['/.heirloom-build.json', '/%2Eheirloom-build.json', '/.hidden', '/sub/.private/file', '/sub%2F%2Ehidden']) {
+    expect((await send(path)).status).toBe(404)
+    for (const method of ['GET', 'HEAD']) expect((await send(path, { headers: auth, method })).status).toBe(404)
+  }
+  expect(assets).toBeEmpty()
 })
 
 test('HSTS covers assets, authentication failures and upload responses', async () => {

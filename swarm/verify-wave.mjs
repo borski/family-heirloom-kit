@@ -7,6 +7,9 @@ function* files(root, prefix = '') {
   for (const entry of readdirSync(join(root, prefix), { withFileTypes: true })) {
     const path = posix.join(prefix, entry.name)
     if (entry.isSymbolicLink()) throw new Error(`Unexpected symlink: ${path}`)
+    if (entry.isFile() && entry.name.toLowerCase() === 'manifest.json' && entry.name !== 'manifest.json') {
+      throw new Error('Evidence filename conflicts with manifest.json')
+    }
     if (entry.isDirectory()) yield* files(root, path)
     else if (entry.isFile() && path !== 'manifest.json') yield path
   }

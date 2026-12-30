@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"html/template"
 	"math"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -365,7 +366,8 @@ func (r renderer) atlas(a archive.Archive) (template.HTML, error) {
 		if p.Note != nil {
 			note = p.Note.EN
 		}
-		stop, err := r.render("atlas/stop.html", fields{"Name": p.Name.EN, "Lat": p.Lat, "Lon": p.Lon, "Note": note, "Tile": tile(p),
+		stop, err := r.render("atlas/stop.html", fields{"Name": p.Name.EN, "Note": note, "Tile": tile(p),
+			"Lat": strconv.FormatFloat(p.Lat+0, 'f', -1, 64), "Lon": strconv.FormatFloat(p.Lon+0, 'f', -1, 64),
 			"Number": fmt.Sprintf("%02d", i+1), "Day": max(1, p.Day), "Region": p.Region})
 		if err != nil {
 			return "", err

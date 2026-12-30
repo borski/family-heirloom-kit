@@ -78,6 +78,8 @@ export default {
   async fetch(request, env) {
     try {
       const url = new URL(request.url)
+      const path = decodeURIComponent(url.pathname)
+      if (/[\\/]\./.test(path)) return reply(404, 'Not found')
       if (url.protocol !== 'https:' || typeof env.PASSCODE !== 'string' ||
         !/^[\x21-\x7e]{16,128}$/.test(env.PASSCODE) || !env.ASSETS?.fetch) return reply(503, 'Archive unavailable')
       if (!await authenticated(request, env.PASSCODE)) {
@@ -85,7 +87,7 @@ export default {
       }
       if (url.pathname === '/upload') return await quarantine(request, env, url.origin)
       if (!['GET', 'HEAD'].includes(request.method)) return reply(405, 'Read only')
-      if (env.EXPOSE_FULL_TREE !== 'true' && /\/(?:full(?:\.html)?|family\.ged)\/*$/i.test(decodeURIComponent(url.pathname))) {
+      if (env.EXPOSE_FULL_TREE !== 'true' && /\/(?:full(?:\.html)?|family\.ged)\/*$/i.test(path)) {
         return reply(404, 'Not found')
       }
       const headers = new Headers(request.headers)
@@ -96,7 +98,7 @@ export default {
       for (const [name, value] of Object.entries(security)) result.headers.set(name, value)
       result.headers.set('Content-Security-Policy', [
         "default-src 'self'", "img-src 'self' data:" + (/\/atlas(?:\.html)?$/.test(url.pathname) ? ' https://server.arcgisonline.com' : ''), "style-src 'self' 'unsafe-inline'",
-        "object-src 'none'", "base-uri 'none'", "frame-ancestors 'none'"
+        "object-src 'none'", "base-uri 'none'", "frame-ancestors 'none'", "form-action 'self'"
       ].join('\x3b '))
       return result
     } catch {

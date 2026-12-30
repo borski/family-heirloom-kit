@@ -1,6 +1,7 @@
+import { createHash } from 'node:crypto'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { css, en, escape, escapeText, load, options, read, render } from '../lib/archive.mjs'
 import { stageBuild } from '../lib/output.mjs'
 import { checkProse } from '../gates/prose-hygiene.mjs'
@@ -24,7 +25,7 @@ export function auditPDF(pdf, pages, title) {
   }
 }
 
-export async function buildBook(config, { archive, source } = load(config)) {
+export async function buildBook(config, { archive, source, archiveDigest } = load(config)) {
   checkProse(archive, config.voice)
   const title = escape(en(archive.title))
   const people = archive.people.filter(p => !p.living)
@@ -95,17 +96,21 @@ export async function buildBook(config, { archive, source } = load(config)) {
       Edition: edition
     })).join('')
   })
-  checkHTML(html, source)
+  checkHTML(html, source, undefined, archive.plates)
   if (auditHTML(html) !== pages.length) throw new Error('Unexpected book page count')
   await stageBuild(config.out, async stage => {
     const path = join(stage, 'book.html')
     await Bun.write(path, html)
+    const hash = path => createHash('sha256').update(readFileSync(path)).digest('hex')
+    const digests = { 'archive.json': archiveDigest, 'book.html': hash(path) }
     if (config.pdf) {
       auditLayout(path)
       const pdf = join(stage, 'book.pdf')
       chrome(['--no-pdf-header-footer', `--print-to-pdf=${pdf}`, pathToFileURL(resolve(path)).href])
       auditPDF(readFileSync(pdf).toString('latin1'), pages.length, en(archive.title))
+      digests['book.pdf'] = hash(pdf)
     }
+    writeFileSync(join(stage, '.heirloom-build.json'), JSON.stringify(digests) + '\n', { mode: 0o600 })
   })
 }
 

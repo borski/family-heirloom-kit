@@ -6,6 +6,27 @@ import (
 	"testing"
 )
 
+func TestManifestCaseCollision(t *testing.T) {
+	for _, name := range []string{"Manifest.json", "MANIFEST.JSON", "wave/MaNiFeSt.JsOn"} {
+		root := t.TempDir()
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("evidence"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		for _, write := range []bool{false, true} {
+			if Verify(root, write) == nil {
+				t.Fatal("accepted reserved evidence filename", name)
+			}
+			if data, err := os.ReadFile(path); err != nil || string(data) != "evidence" {
+				t.Fatal("overwrote evidence", name, err)
+			}
+		}
+	}
+}
+
 func TestManifest(t *testing.T) {
 	root := t.TempDir()
 	put := func(name, text string) {

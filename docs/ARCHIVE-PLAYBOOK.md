@@ -50,7 +50,7 @@ Cite the repository, collection, volume or file, printed page, digital
 frame, line and persistent link. Record the literal text separately from
 translation and inference. A date in a margin might belong to the next
 entry. Check the whole spread. The lead reviews the wave before updating
-the [project manifest](../README.md#work-together).
+the [evidence manifest](../README.md#work-together) in `case/manifest.json`.
 
 ## United States and Canada
 

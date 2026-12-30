@@ -167,6 +167,11 @@ func save(incoming []cookie) error {
 			return err
 		}
 	}
+	lock, err := safeio.Lock(".")
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	current, err := load()
 	if err != nil {
 		return err

@@ -5,6 +5,21 @@ import (
 	"testing"
 )
 
+func TestInitSecuresExistingDirectory(t *testing.T) {
+	for _, init := range []func(string) error{Init, InitDossier} {
+		dir := t.TempDir()
+		if err := os.Chmod(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := init(dir); err != nil {
+			t.Fatal(err)
+		}
+		if info, err := os.Stat(dir); err != nil || info.Mode().Perm() != 0700 {
+			t.Fatal("insecure project directory", err)
+		}
+	}
+}
+
 func TestLocalOverridesAndEject(t *testing.T) {
 	l, err := Open(t.TempDir())
 	if err != nil {

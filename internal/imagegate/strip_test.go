@@ -35,3 +35,31 @@ func TestStrip(t *testing.T) {
 		}
 	}
 }
+
+func TestPNGRequiresOneCompleteIDATStream(t *testing.T) {
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
+		t.Fatal(err)
+	}
+	pngData := buf.Bytes()
+	start := bytes.Index(pngData, []byte("IDAT")) - 4
+	end := start + 12 + int(binary.BigEndian.Uint32(pngData[start:]))
+	pixels := pngData[start+8 : end-4]
+	chunk := func(data []byte) []byte {
+		b := binary.BigEndian.AppendUint32(nil, uint32(len(data)))
+		b = append(b, "IDAT"...)
+		b = append(b, data...)
+		return binary.BigEndian.AppendUint32(b, crc32.ChecksumIEEE(b[4:]))
+	}
+	split := func(tail []byte) []byte {
+		return bytes.Join([][]byte{pngData[:start], chunk(pixels[:3]), chunk(pixels[3:]), tail, pngData[end:]}, nil)
+	}
+	if _, err := Strip(split(nil)); err != nil {
+		t.Fatal("split stream rejected", err)
+	}
+	for _, extra := range [][]byte{[]byte("trailer"), pixels} {
+		if _, err := Strip(split(chunk(extra))); err == nil {
+			t.Fatal("accepted unconsumed IDAT bytes")
+		}
+	}
+}

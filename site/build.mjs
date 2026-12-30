@@ -28,7 +28,8 @@ function viewerJSON({ title, plates, places, chapters }, people) {
 }
 
 export async function build(config) {
-  const { archive, source } = load(config)
+  const loaded = load(config)
+  const { archive, source } = loaded
   const gedcom = exportGedcom(source)
   checkProse(archive, 'chronicle')
   const viewer = people => {
@@ -36,7 +37,7 @@ export async function build(config) {
     const html = render('site/index.html', {
       Theme: config.theme, Title: escape(en(archive.title)), CSS: css('site/viewer.css'), Archive: data
     })
-    checkHTML(html, source, data)
+    checkHTML(html, source, data, archive.plates)
     return html
   }
   const full = viewer(archive.people)
@@ -49,8 +50,8 @@ export async function build(config) {
   const html = viewer(archive.people)
   await stageBuild(config.out, async stage => {
     const staged = { ...config, out: stage }
-    await buildBook(staged, { archive, source })
-    await buildAtlas(staged, { archive, source })
+    await buildBook(staged, loaded)
+    await buildAtlas(staged, loaded)
     await Bun.write(join(stage, 'index.html'), html)
     await Bun.write(join(stage, 'full.html'), full)
     await Bun.write(join(stage, 'family.ged'), gedcom)

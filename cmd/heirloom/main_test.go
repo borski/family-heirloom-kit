@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -10,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/borski/family-heirloom-kit/internal/safeio"
 )
 
 func command(t *testing.T, args ...string) {
@@ -43,11 +47,33 @@ func privateMode(t *testing.T, name string) {
 	}
 }
 
+func checkBinding(t *testing.T, pdf bool) {
+	t.Helper()
+	const path = "dist/.heirloom-build.json"
+	privateMode(t, path)
+	var hashes map[string]string
+	if err := json.Unmarshal(read(t, path), &hashes); err != nil {
+		t.Fatal(err)
+	}
+	files := []string{"archive.json", "dist/book.html"}
+	if pdf {
+		files = append(files, "dist/book.pdf")
+	}
+	if len(hashes) != len(files) {
+		t.Fatal("unexpected book digest list")
+	}
+	for _, name := range files {
+		if hashes[filepath.Base(name)] != fmt.Sprintf("%x", sha256.Sum256(read(t, name))) {
+			t.Fatal("incorrect build digest", name)
+		}
+	}
+}
+
 func TestCommandFeedback(t *testing.T) {
 	t.Chdir(t.TempDir())
 	for _, tc := range []struct{ args, message string }{
-		{"version", "heirloom v0.2.2"},
-		{"--version", "heirloom v0.2.2"},
+		{"version", "heirloom v0.2.3"},
+		{"--version", "heirloom v0.2.3"},
 		{"init family", "Initialized project in family"},
 		{"dossier init memorial", "Initialized dossier in memorial"},
 	} {
@@ -71,6 +97,10 @@ func TestCommandFeedback(t *testing.T) {
 				t.Fatal(file, err)
 			}
 		}
+	}
+	if !bytes.Contains(read(t, "family/docs/ARCHIVE-PLAYBOOK.md"), []byte("../README.md#work-together")) ||
+		!bytes.Contains(read(t, "family/README.md"), []byte("\n## Work together\n")) {
+		t.Fatal("installed playbook has a broken manifest link")
 	}
 }
 
@@ -124,6 +154,7 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatal("reinitialized a project")
 	}
 	command(t, "build", "--theme=vilna-press", "--voice=personal")
+	checkBinding(t, false)
 	command(t, "verify", dir, "--voice=personal")
 	for _, name := range []string{"index.html", "full.html", "atlas.html", "atlas.js", "book.html", "_worker.js", "viewer.js", "globe.js", "family.ged"} {
 		privateMode(t, "dist/"+name)
@@ -148,12 +179,19 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatal("missing plate link to biography")
 	}
 	command(t, "book", "--theme=nordic-clay", "--voice=personal")
+	checkBinding(t, true)
 	privateMode(t, "dist/book.pdf")
 	privateMode(t, "dist/book.html")
 	pdf := read(t, "dist/book.pdf")
 	if !bytes.HasPrefix(pdf, []byte("%PDF-")) || bytes.Count(pdf, []byte("/MediaBox [0 0 612 792]")) != 14 {
 		t.Fatal("wrong paper size or page count")
 	}
+	// The replacement is newer and has the same title, page count and fonts.
+	put(t, "dist/book.pdf", bytes.Replace(pdf, []byte("%%EOF"), []byte("% Other edition\n%%EOF"), 1))
+	if err := run([]string{"verify"}, io.Discard); err == nil || !strings.Contains(err.Error(), ".heirloom-build.json") {
+		t.Fatal("accepted a substitute PDF", err)
+	}
+	put(t, "dist/book.pdf", pdf)
 	if err := os.Rename("dist/book.html", "saved.html"); err != nil {
 		t.Fatal(err)
 	}
@@ -233,6 +271,9 @@ func TestVerifyApprovedProjection(t *testing.T) {
 	for _, name := range []string{"index.html", "full.html", "atlas.html", "book.html"} {
 		path := "dist/" + name
 		original := read(t, "saved/"+name)
+		if name == "book.html" {
+			put(t, "dist/.heirloom-build.json", read(t, "saved/.heirloom-build.json"))
+		}
 		put(t, path, original)
 		command(t, "verify")
 		reject := func() {
@@ -315,4 +356,62 @@ func TestImportDoesNotOverwrite(t *testing.T) {
 	}
 	command(t, "build")
 	command(t, "verify")
+}
+
+func TestBookBindingChecksSourceAndHTML(t *testing.T) {
+	t.Chdir(t.TempDir())
+	put(t, "archive.json", []byte(`{"title":"Coast","people":[{"id":"a","name":"Public","living":false}]}`))
+	command(t, "build")
+	command(t, "verify")
+	for _, path := range []string{"archive.json", "dist/book.html", "dist/.heirloom-build.json"} {
+		original := read(t, path)
+		put(t, path, append(original, '\n'))
+		if err := run([]string{"verify"}, io.Discard); err == nil || !strings.Contains(err.Error(), ".heirloom-build.json") {
+			t.Fatal("unbound file passed", path, err)
+		}
+		put(t, path, original)
+	}
+	if err := os.Remove("dist/.heirloom-build.json"); err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"verify"}, io.Discard); err == nil {
+		t.Fatal("missing book digest passed")
+	}
+}
+
+func TestImportAndPublishRespectProjectLock(t *testing.T) {
+	t.Chdir(t.TempDir())
+	put(t, "input.ged", []byte("0 HEAD\n1 GEDC\n2 VERS 5.5.1\n0 @I@ INDI\n1 NAME Sample\n1 DEAT Y\n0 TRLR\n"))
+	lock, err := safeio.Lock(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	done := make(chan error, 2)
+	go func() { done <- importArchive("gedcom", "input.ged") }()
+	go func() { done <- run([]string{"build"}, io.Discard) }()
+	select {
+	case err := <-done:
+		t.Fatal("project writer ignored the lock", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	put(t, "archive.json", []byte(`{"title":"Reviewed","people":[{"id":"a","name":"Public","living":false}]}`))
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var refused, built bool
+	for range 2 {
+		err := <-done
+		if err == nil {
+			built = true
+		} else if strings.Contains(err.Error(), "existing archive.json") {
+			refused = true
+		} else {
+			t.Fatal(err)
+		}
+	}
+	if !refused || !built || !bytes.Contains(read(t, "dist/index.html"), []byte("Reviewed")) {
+		t.Fatal("writers did not recheck the archive under lock")
+	}
+	privateMode(t, ".heirloom.lock")
 }

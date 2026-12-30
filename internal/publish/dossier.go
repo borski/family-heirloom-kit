@@ -154,6 +154,11 @@ func Dossier(dir, theme, lang string) error {
 	if err != nil {
 		return err
 	}
+	lock, err := safeio.Lock(dir)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	data, err := safeio.Read(filepath.Join(dir, "dossier.json"))
 	if err != nil {
 		return err
@@ -180,9 +185,6 @@ func Dossier(dir, theme, lang string) error {
 		return err
 	}
 	if err := checkText(a, "dossier.html", []byte(doc)); err != nil {
-		return err
-	}
-	if err := auditHTML([]byte(doc), 4); err != nil {
 		return err
 	}
 	out := filepath.Join(dir, "dist")

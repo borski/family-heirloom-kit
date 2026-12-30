@@ -5,6 +5,19 @@ import (
 	"testing"
 )
 
+func TestShowcaseExcludesBuildDigests(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.MkdirAll("stage/demo", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("stage/demo/.heirloom-build.json", []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if install("stage") == nil {
+		t.Fatal("installed private build data")
+	}
+}
+
 func TestInstallRequiresShowcaseMarker(t *testing.T) {
 	t.Chdir(t.TempDir())
 	if err := os.Mkdir(".checks-showcase", 0700); err != nil {

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -130,6 +131,11 @@ function exercise() {
 const dir = mkdtempSync(join(root, '.checks-browser-'))
 try {
   await build(options(['--out', dir, '--theme', 'nordic-clay', '--voice', 'personal', '--pdf']))
+  const hashes = JSON.parse(readFileSync(join(dir, '.heirloom-build.json'), 'utf8'))
+  for (const name of ['archive.json', 'book.html', 'book.pdf']) {
+    const path = name === 'archive.json' ? join(root, 'examples/demo-family', name) : join(dir, name)
+    if (hashes[name] !== createHash('sha256').update(readFileSync(path)).digest('hex')) throw new Error(`Digest mismatch: ${name}`)
+  }
   for (const file of readdirSync(dir)) {
     if ((statSync(join(dir, file)).mode & 0o777) !== 0o600) throw new Error(`Permissions on ${file}`)
   }

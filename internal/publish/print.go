@@ -12,21 +12,27 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/borski/family-heirloom-kit/internal/browser"
+	htmltoken "golang.org/x/net/html"
 )
 
 var sheet = regexp.MustCompile(`(?s)<article class="sheet">(.*?)</article>`)
 var tags = regexp.MustCompile(`<[^>]*>`)
 var heading = regexp.MustCompile(`<h[12]>[^<]{121}`)
 var image = regexp.MustCompile(`<img\b[^>]*>`)
+var preset = regexp.MustCompile(`(?i)data-checked\s*=`)
+var measuredBody = regexp.MustCompile(`<body\b[^>]*\sdata-checked="([0-9]+)"`)
 
 func auditHTML(data []byte, expected int) error {
-	data = withoutPixels(data)
+	if preset.Match(data) {
+		return errors.New("book must not contain a preset layout result")
+	}
 	pages := sheet.FindAllSubmatch(data, -1)
 	if len(pages) != expected || !bytes.Contains(data, []byte("@page { size: letter }")) ||
 		!bytes.Contains(data, []byte(".sheet { break-after: page }")) || !bytes.Contains(data, []byte("height: 11in")) ||
@@ -45,6 +51,35 @@ func auditHTML(data []byte, expected int) error {
 		}
 	}
 	return nil
+}
+
+func measured(dom []byte, pages int) bool {
+	z := htmltoken.NewTokenizer(bytes.NewReader(dom))
+	for {
+		switch z.Next() {
+		case htmltoken.ErrorToken:
+			return false
+		case htmltoken.StartTagToken:
+			raw := z.Raw()
+			if !bytes.HasPrefix(raw, []byte("<body")) {
+				continue
+			}
+			match := measuredBody.FindSubmatch(raw)
+			tag := z.Token()
+			if tag.Data != "body" {
+				continue
+			}
+			if match == nil || string(match[1]) != strconv.Itoa(pages) {
+				return false
+			}
+			for _, attr := range tag.Attr {
+				if attr.Key == "data-checked" {
+					return attr.Val == strconv.Itoa(pages)
+				}
+			}
+			return false
+		}
+	}
 }
 
 func chrome(bin, profile string, args ...string) ([]byte, error) {
@@ -106,7 +141,7 @@ func printBook(stage string, pages int, title string) error {
 	if err != nil {
 		return err
 	}
-	if !bytes.Contains(dom, fmt.Appendf(nil, `data-checked="%d"`, pages)) {
+	if !measured(dom, pages) {
 		return errors.New("Chromium detected overflow, an unreadable or sub-150 ppi image, font or missing page")
 	}
 	target := filepath.Join(stage, "book.pdf")

@@ -5,6 +5,13 @@ import { checkHTML } from '../gates/redact.mjs'
 
 const street = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer'
 
+// Coordinates are bounded by 180. Only small fractions use exponent notation.
+function decimal(value) {
+  const [digits, exponent] = String(Math.abs(value)).split('e-')
+  if (!exponent) return String(value)
+  return (value < 0 ? '-' : '') + '0.' + '0'.repeat(Number(exponent) - 1) + digits.replace('.', '')
+}
+
 function tile({ lat, lon }) {
   const zoom = 13
   const count = 2 ** zoom
@@ -44,11 +51,11 @@ export async function buildAtlas(config, { archive, source } = load(config)) {
     Photo: scene ? render('book/photo.html', { Image: escape(scene.src), Caption: escape(en(scene.caption)) }) : '',
     Stops: places.map((place, i) => render('atlas/stop.html', {
       Number: String(i + 1).padStart(2, '0'), Day: place.day ?? 1, Region: escape(place.region ?? ''),
-      Name: escape(en(place.name)), Lat: place.lat, Lon: place.lon, Note: escape(en(place.note)), Tile: tile(place)
+      Name: escape(en(place.name)), Lat: decimal(place.lat), Lon: decimal(place.lon), Note: escape(en(place.note)), Tile: tile(place)
     })).join('')
   })
   const js = script(source, 'site/vendor/land.js') + '\n' + script(source, 'atlas/atlas.js') + '\n'
-  checkHTML(html, source)
+  checkHTML(html, source, undefined, archive.plates)
   await stageBuild(config.out, async stage => {
     await Bun.write(join(stage, 'atlas.html'), html)
     await Bun.write(join(stage, 'atlas.js'), js)

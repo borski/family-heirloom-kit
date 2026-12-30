@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { crc32, deflateSync } from 'node:zlib'
-import { redact, assertCleanZeroLeak } from '../gates/redact.mjs'
+import { redact, assertCleanZeroLeak, checkHTML } from '../gates/redact.mjs'
 import { stripExif, assertZeroGPS } from '../gates/exif-strip.mjs'
 import { checkProse, lint } from '../gates/prose-hygiene.mjs'
 import { exportGedcom, validateGedcom } from '../gates/gedcom.mjs'
@@ -59,6 +59,85 @@ test('short names in unspaced scripts are detected inside words', () => {
   }
   expect(redact(source).title).toBe('在[private]家 [private]의 本[private]子 本[private]子 คน[private]ชาย')
   for (const word of source.title.split(' ')) expect(() => assertCleanZeroLeak(word, source)).toThrow()
+})
+
+test('invisible formats and all whitespace separators cannot split a private name', () => {
+  const source = { title: 'Example', people: [{ id: 'a', name: 'Demo Finch', living: true }], privateTerms: ['In\u200bside'] }
+  for (const separator of ['\u00ad', '\u200b', '\u200c', '\u200d', '\u200e ', '\u200f', '\ufeff', '\v', '\u0085', '\u2028']) {
+    source.title = `Demo${separator}Finch`
+    expect(redact(source).title).toBe('[private]')
+    expect(() => assertCleanZeroLeak(source.title, source)).toThrow(/Private text/)
+  }
+  expect(() => assertCleanZeroLeak('In\u200dside', source)).toThrow(/Private text/)
+  expect(() => assertCleanZeroLeak('Inside', source)).toThrow(/Private text/)
+  source.privateTerms = ['SensitiveFixture '.repeat(2000)]
+  expect(() => redact(source)).toThrow(/^Private term too long, shorten it before publication$/)
+})
+
+test('short clitic names and unspaced scripts respect combining-mark boundaries', () => {
+  const source = { people: [], privateTerms: ['דוד', 'גד', 'عمر', 'علي', 'عز', 'ລາ', 'កខ', 'ကခ', 'ཀཁ', 'Bo'] }
+  for (const title of ['לדוד', 'וגד', 'وعمر', 'بعلي', 'فعز', 'ກລາກ', 'ចកខច', 'ဂကခဂ', 'གཀཁག']) {
+    expect(redact({ ...source, title }).title).toContain('[private]')
+    expect(() => assertCleanZeroLeak(title, source)).toThrow(/Private text/)
+  }
+  for (const title of ['aלדוד', 'xوعمر', 'Bo\u0331', '\u0331Bo', 'Boat']) {
+    expect(redact({ ...source, title }).title).toBe(title)
+    expect(() => assertCleanZeroLeak(title, source)).not.toThrow()
+  }
+})
+
+test('legacy named entity prefixes are decoded or rejected without treating JS conjunctions as entities', () => {
+  const source = { people: [], privateTerms: ['Demo Finch', 'A&B', 'A<B', 'A>B', 'A"B'] }
+  for (const text of ['Demo&nbspFinch', 'A&ampB', 'A&ltB', 'A&gtB', 'A&quotB', 'A&AMPB']) {
+    expect(() => checkHTML(`<p>${text}</p>`, source)).toThrow(/Private text/)
+  }
+  for (const text of ['&Aacute', '&iacuteletter', '&shy', '&COPY', '&ntildeX', '&unsupported\x3b']) {
+    expect(() => checkHTML(`<p>${text}</p>`, source)).toThrow('Unsupported HTML entity')
+  }
+  expect(() => checkHTML('<script>const a = ok&&ready\x3b if (ok && next &&notReady) run()</script>', source)).not.toThrow()
+})
+
+test('validated sex enums are not private narrative', () => {
+  const source = validate({ title: 'Example', people: ['M', 'F', 'U'].map(sex => ({ id: sex, name: 'Public', living: false, sex })),
+    privateTerms: ['M', 'F', 'U'] })
+  expect(redact(source).people.map(p => p.sex)).toEqual(['M', 'F', 'U'])
+  expect(() => assertCleanZeroLeak({ sex: 'Demo Finch' }, demo)).toThrow(/Private text/)
+})
+
+test('viewer must have exactly one archive element and only its inner JSON is exempt', () => {
+  const island = '<script type="application/json" id="archive">{}</script>'
+  for (const id of ['id="archive"', "Id='ArCHive'", 'ID=archive']) {
+    const valid = island.replace('id="archive"', id)
+    expect(() => checkHTML(valid, demo, '{}')).not.toThrow()
+    for (const html of [
+      `<div ${id}></div>` + island, island + `<script ${id}></script>`, island + valid,
+      island.replace('<script ', `<script ${id} `), valid.replace('<script ', '<script title="Demo Finch" '),
+      valid.replace('<script ', '<script title="> Demo&#32\x3bFinch" '), valid.replace('type=', 'type="text/plain" type=')
+    ]) expect(() => checkHTML(html, demo, '{}')).toThrow()
+  }
+  for (const html of [`<!--${island}-->`, '<p id="arch&#105\x3bve"></p>' + island, island.replace('</script>', '')]) {
+    expect(() => checkHTML(html, demo, '{}')).toThrow()
+  }
+})
+
+test('only complete approved image URLs, including JSON sources, are exempt from scanning', () => {
+  const source = { people: [], privateTerms: ['2023'] }
+  const prefix = 'data:image/png\x3bbase64,'
+  const plates = [{ src: prefix + '2023+AAA' }]
+  const check = text => checkHTML(text, source, undefined, plates)
+  expect(() => check(`<img src="${prefix}2023&#43\x3bAAA">`)).not.toThrow()
+  expect(() => check(`<style>i{background:url(${plates[0].src})}</style>`)).not.toThrow()
+  for (const text of [
+    `<img src="${prefix}2023">`, `<img src='${prefix}YQ=='>`, '<img src="data:image/gif\x3bbase64,YQ==">',
+    `<style>i{background:url(${prefix}YQ==)}</style>`, '<p title="DATA:IMAGE/PNG\x3bbase64,YQ==">',
+    '<p title="data&#58\x3bimage/png\x3bbase64,YQ==">', `<img src="${plates[0].src}" alt="2023">`
+  ]) expect(() => check(text)).toThrow()
+  const viewer = src => {
+    const json = JSON.stringify({ src })
+    checkHTML(`<script id=archive type="application/json">${json}</script>`, source, json, plates)
+  }
+  expect(() => viewer(plates[0].src)).not.toThrow()
+  expect(() => viewer(prefix + 'YQ==')).toThrow('Unapproved inline image')
 })
 
 test('withheld subjects protect nested notes and captions, private death years stay hidden unless shared', () => {
@@ -214,6 +293,24 @@ test('GEDCOM requires a real calendar date or one unambiguous declaration of dea
   expect(person('DEAT Y').living).toBe(false)
   expect(person('DEAT\n2 DATE 29 FEB 2000').died).toBe(2000)
   expect(person('DEAT\n2 DATE 31 DEC 0099').died).toBe(99)
+})
+
+test('GEDCOM preserves privacy notices, aliases, repeated sex and all parent-family assignments', () => {
+  const header = '0 HEAD\n1 GEDC\n2 VERS 5.5.1\n0 @I1@ INDI\n1 NAME Primary /Name/\n2 NICK First Nick\n1 NAME Other /Name/\n2 NICK Second Nick\n1 SEX F\n1 SEX X\n1 DEAT Y\n'
+  for (const restriction of ['confidential', 'LOCKED', 'Privacy']) {
+    const source = fromGedcom(`${header}1 RESN ${restriction}\n1 RESN none\n0 TRLR\n`)
+    expect(source.people[0]).toMatchObject({
+      name: 'Primary Name', aliases: ['First Nick', 'Other Name', 'Second Nick'], private: true, sex: 'U', living: false
+    })
+    expect(redact(source).people[0].living).toBe(true)
+    for (const name of ['Primary Name', 'First Nick', 'Other Name', 'Second Nick']) {
+      expect(() => assertCleanZeroLeak(name, source)).toThrow(/Private text/)
+    }
+  }
+  for (const families of ['0 @F1@ FAM\n1 CHIL @I1@\n0 @F2@ FAM\n1 CHIL @I1@\n',
+    '0 @F1@ FAM\n1 HUSB @I1@\n1 WIFE @I1@\n1 HUSB @I1@\n']) {
+    expect(() => fromGedcom(header + families + '0 TRLR\n')).toThrow(/families/)
+  }
 })
 
 test('GEDCOM pads early years and measures names in Unicode code points', () => {

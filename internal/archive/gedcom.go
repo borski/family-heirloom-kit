@@ -233,15 +233,27 @@ func ImportGEDCOM(data []byte) ([]byte, error) {
 			}
 		case "INDI":
 			p := current.person
+			if level == "1" && tag == "NAME" || level == "2" && tag == "NICK" && event == "NAME" {
+				name := strings.TrimSpace(strings.ReplaceAll(value, "/", ""))
+				if tag == "NAME" && p["name"] == nil {
+					p["name"] = name
+				} else if name != "" {
+					aliases, _ := p["aliases"].([]string)
+					p["aliases"] = append(aliases, name)
+				}
+			}
 			if level == "1" {
 				switch tag {
-				case "NAME":
-					if p["name"] == nil {
-						p["name"] = strings.TrimSpace(strings.ReplaceAll(value, "/", ""))
+				case "RESN":
+					switch strings.ToLower(strings.TrimSpace(value)) {
+					case "confidential", "locked", "privacy":
+						p["private"] = true
 					}
 				case "SEX":
 					if value == "F" || value == "M" {
 						p["sex"] = value
+					} else {
+						p["sex"] = "U"
 					}
 				case "DEAT":
 					// Repeated or unsupported declarations need manual review.
@@ -287,6 +299,9 @@ func ImportGEDCOM(data []byte) ([]byte, error) {
 			continue
 		}
 		parents := []string{}
+		if len(r.parents) > 2 {
+			return nil, errors.New("review families with more than two parents before import")
+		}
 		for _, key := range r.parents {
 			if refs[key] == nil || refs[key].person == nil {
 				return nil, errors.New("missing family member")

@@ -3,21 +3,24 @@ package imagegate
 
 import (
 	"bytes"
+	"compress/zlib"
 	"encoding/binary"
 	"errors"
 	"hash/crc32"
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
+	"io"
 )
 
 var damaged = errors.New("unsupported or damaged image")
 
 func Strip(data []byte) ([]byte, error) {
 	var clean []byte
+	var pixels bytes.Buffer
 	switch {
 	case bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")):
-		clean = stripPNG(data)
+		clean = stripPNG(data, &pixels)
 	case bytes.HasPrefix(data, []byte("\xff\xd8")):
 		clean = stripJPEG(data)
 	}
@@ -31,20 +34,40 @@ func Strip(data []byte) ([]byte, error) {
 	if _, _, err := image.Decode(bytes.NewReader(clean)); err != nil {
 		return nil, damaged
 	}
+	// image/png validates scanlines but permits trailing IDAT chunks. Read
+	// the same bounded stream through a ByteReader to detect unused bytes.
+	if pixels.Len() != 0 {
+		z, err := zlib.NewReader(&pixels)
+		if err != nil {
+			return nil, damaged
+		}
+		_, err = io.Copy(io.Discard, z)
+		if z.Close() != nil || err != nil || pixels.Len() != 0 {
+			return nil, damaged
+		}
+	}
 	return clean, nil
 }
 
-func stripPNG(data []byte) []byte {
+func stripPNG(data []byte, pixels *bytes.Buffer) []byte {
 	out := bytes.Clone(data[:8])
 	data = data[8:]
+	var previous string
 	for len(data) >= 12 {
 		size := int(binary.BigEndian.Uint32(data))
 		if size < 0 || size > len(data)-12 || crc32.ChecksumIEEE(data[4:8+size]) != binary.BigEndian.Uint32(data[8+size:]) {
 			return nil
 		}
 		chunk := data[:12+size]
-		switch string(chunk[4:8]) {
-		case "IHDR", "PLTE", "tRNS", "IDAT":
+		kind := string(chunk[4:8])
+		switch kind {
+		case "IDAT":
+			if pixels.Len() != 0 && previous != "IDAT" {
+				return nil
+			}
+			pixels.Write(chunk[8 : 8+size])
+			out = append(out, chunk...)
+		case "IHDR", "PLTE", "tRNS":
 			out = append(out, chunk...)
 		case "IEND":
 			if size != 0 {
@@ -56,6 +79,7 @@ func stripPNG(data []byte) []byte {
 				return nil
 			}
 		}
+		previous = kind
 		data = data[len(chunk):]
 	}
 	return nil

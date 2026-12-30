@@ -37,7 +37,12 @@ export function fromGedcom(text) {
     if (level === '1') event = tag
     if (current.tag === 'HEAD' && event === 'GEDC' && level === '2' && tag === 'VERS') version = value
     if (current.tag === 'INDI') {
-      if (level === '1' && tag === 'NAME') current.name ??= value.replaceAll('/', '').trim()
+      if ((level === '1' && tag === 'NAME') || (level === '2' && tag === 'NICK' && event === 'NAME')) {
+        const name = value.replaceAll('/', '').trim()
+        if (tag === 'NAME' && current.name === undefined) current.name = name
+        else if (name) (current.aliases ??= []).push(name)
+      }
+      if (level === '1' && tag === 'RESN' && /^(confidential|locked|privacy)$/i.test(value.trim())) current.private = true
       if (level === '1' && tag === 'SEX') current.sex = ['M', 'F'].includes(value) ? value : 'U'
       if (level === '1' && tag === 'DEAT') {
         if (current.deathSeen || (value !== '' && value !== 'Y')) {
@@ -65,11 +70,14 @@ export function fromGedcom(text) {
     const { name, sex = 'U', born, died } = row
     people.set(row.ref, {
       id: `i${people.size + 1}`, name: name || 'Unknown', parents: [], sex,
-      living: !row.confirmed && !died, ...(born && { born }), ...(died && { died })
+      living: !row.confirmed && !died, ...(born && { born }), ...(died && { died }),
+      ...(row.private && { private: true }), ...(row.aliases && { aliases: row.aliases })
     })
   }
+  const linked = new Set()
   for (const family of records.values()) {
     if (family.tag !== 'FAM') continue
+    if (family.parents.length > 2) throw new Error('Review families with more than two parents before import')
     for (const ref of [...family.parents, ...family.children]) {
       if (!people.has(ref)) throw new Error('Missing family member')
     }
@@ -80,7 +88,8 @@ export function fromGedcom(text) {
     }
     for (const ref of family.children) {
       const child = people.get(ref)
-      if (child.parents.length) throw new Error('Review multiple parent families before import')
+      if (linked.has(ref)) throw new Error('Review multiple parent families before import')
+      linked.add(ref)
       child.parents = family.parents.map(key => people.get(key).id)
     }
   }

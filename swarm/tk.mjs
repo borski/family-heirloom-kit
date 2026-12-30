@@ -1,5 +1,5 @@
 import { Database } from 'bun:sqlite'
-import { chmodSync, lstatSync, mkdirSync } from 'node:fs'
+import fs, { lstatSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 
 const channels = ['#breakthroughs', '#dead-ends', '#needs-blind-read']
@@ -7,26 +7,45 @@ const help = `create TITLE | list | claim ID AGENT | release ID AGENT | done ID 
 post CHANNEL AGENT TEXT | inbox [CHANNEL]
 Channels: ${channels.join(' ')}`
 
+function setup(db) {
+  const deadline = performance.now() + 20000
+  // Journal mode can return BUSY without invoking the timeout handler.
+  // Retry only idempotent setup, never a task mutation.
+  while (true) {
+    try {
+      if (db.query('PRAGMA journal_mode = WAL').get().journal_mode !== 'wal') throw new Error('The board requires SQLite WAL mode')
+      db.run(`CREATE TABLE IF NOT EXISTS tasks (
+        id INTEGER PRIMARY KEY, title TEXT NOT NULL, state TEXT DEFAULT 'open', owner TEXT)`)
+      db.run(`CREATE TABLE IF NOT EXISTS messages (
+        id INTEGER PRIMARY KEY, channel TEXT, agent TEXT, body TEXT, posted TEXT DEFAULT CURRENT_TIMESTAMP)`)
+      return
+    } catch (error) {
+      if (error.code !== 'SQLITE_BUSY' || performance.now() >= deadline) throw error
+      Bun.sleepSync(15)
+    }
+  }
+}
+
 export function board(dir, [command, first, agent, ...text]) {
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   if (!lstatSync(dir).isDirectory()) throw new Error('Use a private board directory, not a link')
-  chmodSync(dir, 0o700)
+  fs.chmodSync(dir, 0o700)
   const path = join(dir, 'board.sqlite')
   for (const file of [path, path + '-wal', path + '-shm']) {
     const info = lstatSync(file, { throwIfNoEntry: false })
     if (!info) continue
     if (!info.isFile()) throw new Error('Expected a regular board file, not a link')
-    chmodSync(file, 0o600)
+    try {
+      fs.chmodSync(file, 0o600)
+    } catch (error) {
+      if (file === path || error.code !== 'ENOENT') throw error
+    }
   }
   const db = new Database(path, { create: true, strict: true })
   try {
-    chmodSync(path, 0o600)
+    fs.chmodSync(path, 0o600)
     db.run('PRAGMA busy_timeout = 15000')
-    if (db.query('PRAGMA journal_mode = WAL').get().journal_mode !== 'wal') throw new Error('The board requires SQLite WAL mode')
-    db.run(`CREATE TABLE IF NOT EXISTS tasks (
-      id INTEGER PRIMARY KEY, title TEXT NOT NULL, state TEXT DEFAULT 'open', owner TEXT)`)
-    db.run(`CREATE TABLE IF NOT EXISTS messages (
-      id INTEGER PRIMARY KEY, channel TEXT, agent TEXT, body TEXT, posted TEXT DEFAULT CURRENT_TIMESTAMP)`)
+    setup(db)
     if (command === 'create' && first?.trim()) {
       return db.query('INSERT INTO tasks (title) VALUES (?) RETURNING *').get([first, agent, ...text].filter(Boolean).join(' '))
     }

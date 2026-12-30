@@ -2,7 +2,8 @@
 const hidden = person => person.living !== false || person.private === true
 const contact = /^(?:email|phone|address|birthDate|dob|location|contact|notes|privateTerms)$/i
 const viewerKey = /^(?:title|people|plates|places|chapters|en|es|id|name|living|sex|parents|spouses|born|died|bio|personal|quote|parentEvidence|source|subjects|role|caption|boxes|src|rect|text|body|lat|lon|note|region|day)$/
-const unspaced = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}]/u
+const unspaced = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}\p{Script=Tibetan}]/u
+const normalize = value => value.replace(/\p{Cf}/gu, '').normalize('NFKC')
 const marker = '[private]'
 const eligibleIds = source => new Set(source.people.filter(person => !hidden(person)).map(person => person.id))
 const publicSubjects = (item, eligible) => (item.subjects ?? []).every(id => eligible.has(id))
@@ -34,11 +35,18 @@ function forbidden(source) {
       if (year && !publicYears.has(year)) terms.add(String(year))
     }
   }
-  return [...terms].map(term => term.normalize('NFKC').trim()).filter(term => term && term !== 'Living').map(term => {
+  return [...terms].map(term => normalize(term).replace(/^[\s\u0085]+|[\s\u0085]+$/g, '')).filter(term => term && term !== 'Living').map(term => {
+    if (Buffer.byteLength(term) > 16 * 1024) throw new Error('Private term too long, shorten it before publication')
     const size = [...term].length
     const short = size <= 3 && (size < 2 || !unspaced.test(term))
-    const pattern = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+')
-    const word = short ? `(?<![\\p{L}\\p{N}])${pattern}(?![\\p{L}\\p{N}])` : pattern
+    const pattern = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/[\s\u0085]+/g, '[\\s\\u0085]*')
+    const letter = '[\\p{L}\\p{N}\\p{M}]'
+    let left = `(?<!${letter})`
+    if (short && size >= 2) {
+      const clitics = /^\p{Script=Hebrew}+$/u.test(term) ? 'ובלמכש' : /^\p{Script=Arabic}+$/u.test(term) ? 'وبلكف' : ''
+      if (clitics) left = `(?:${left}|(?<=${left}[${clitics}]))`
+    }
+    const word = short ? `${left}${pattern}(?!${letter})` : pattern
     // Look ahead to include overlapping occurrences of the same term.
     return new RegExp(`(?=(${word}))`, 'giu')
   })
@@ -58,11 +66,12 @@ function cleanPart(text, rules) {
   return result + text.slice(end)
 }
 
-export function assertCleanZeroLeak(output, source) {
+export function assertCleanZeroLeak(output, source, approved = new Set()) {
   const rules = forbidden(source)
   function check(value) {
     if (typeof value === 'string') {
-      if (value.normalize('NFKC').split(marker).some(part => rules.some(rule => part.search(rule) !== -1))) {
+      if (typeof output === 'object' && /data:image\//i.test(value)) throw new Error('Unapproved inline image')
+      if (normalize(value).split(marker).some(part => rules.some(rule => part.search(rule) !== -1))) {
         throw new Error('Private text found. Publication stopped.')
       }
     } else if (value && typeof value === 'object') {
@@ -73,7 +82,8 @@ export function assertCleanZeroLeak(output, source) {
       for (const [key, child] of Object.entries(value)) {
         if (contact.test(key) || key === 'private' || key === 'aliases') throw new Error('Private field found')
         if (!viewerKey.test(key)) check(key)
-        if (key === 'src' && /^data:image\/(?:jpeg|png)\x3bbase64,[A-Za-z0-9+/]+=*$/.test(child)) continue
+        if (key === 'src' && approved.has(child)) continue
+        if (key === 'sex' && ['M', 'F', 'U'].includes(child)) continue
         if ((key === 'born' || key === 'died') && typeof child === 'number') check(String(child))
         check(child)
       }
@@ -82,38 +92,78 @@ export function assertCleanZeroLeak(output, source) {
   check(output)
 }
 
-// Decode the entities emitted by both template engines, including numeric
-// references in overrides. Fail closed on unsupported named references.
-const entities = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' }
-export function checkHTML(html, source, expected) {
-  if (expected !== undefined) {
-    const island = /<script\b([^>]*\sid\s*=\s*["']archive["'][^>]*)>([\s\S]*?)<\/script>/gi
-    const matches = [...html.matchAll(island)]
-    if (matches.length !== 1 || !/\stype\s*=\s*["']application\/json["']/i.test(matches[0][1])) {
-      throw new Error('Expected one viewer JSON island')
-    }
-    const payload = matches[0][2].trim()
-    const data = JSON.parse(payload)
-    assertCleanZeroLeak(data, source)
-    if (payload !== expected) throw new Error('Viewer data differs from the approved edition')
-    html = html.replace(island, '')
-  }
-  const text = html.replace(/<img src="data:image\/(?:jpeg|png)\x3bbase64,([^"]+)"/g, (tag, encoded) =>
-    /^[A-Za-z0-9+/]+=*$/.test(encoded.replaceAll('&#43\x3b', '+')) ? '<img src="data:image/"' : tag)
-  assertCleanZeroLeak(text, source)
-  const decoded = text.replace(/&(#(?:[xX][\da-fA-F]+|\d+)\x3b?|[a-zA-Z][a-zA-Z0-9]*\x3b)/g, (_, ref) => {
+// Legacy HTML references can consume a prefix without a semicolon, even
+// immediately before another letter. Reject unsupported ones rather than
+// scanning the wrong visible text. A JavaScript && isn't a reference.
+const entities = { amp: '&', AMP: '&', lt: '<', LT: '<', gt: '>', GT: '>', quot: '"', QUOT: '"', apos: "'", nbsp: ' ' }
+const legacy = `AElig AMP Aacute Acirc Agrave Aring Atilde Auml COPY Ccedil ETH Eacute Ecirc Egrave Euml GT Iacute
+  Icirc Igrave Iuml LT Ntilde Oacute Ocirc Ograve Oslash Otilde Ouml QUOT REG THORN Uacute Ucirc Ugrave Uuml Yacute
+  aacute acirc acute aelig agrave amp aring atilde auml brvbar ccedil cedil cent copy curren deg divide eacute ecirc
+  egrave eth euml frac12 frac14 frac34 gt iacute icirc iexcl igrave iquest iuml laquo lt macr micro middot nbsp not
+  ntilde oacute ocirc ograve ordf ordm oslash otilde ouml para plusmn pound quot raquo reg sect shy sup1 sup2 sup3
+  szlig thorn times uacute ucirc ugrave uml uuml yacute yen yuml`.split(/\s+/).join('|')
+const reference = new RegExp(`&(#(?:[xX][\\da-fA-F]+|\\d+)\\x3b?|(?<!&&)(?:[a-zA-Z][a-zA-Z0-9]*\\x3b|${legacy}))`, 'g')
+
+function decodeEntities(text) {
+  return text.replace(reference, (_, ref) => {
     const key = ref.replace(/\x3b$/, '')
     if (key[0] === '#') return String.fromCodePoint(Number(key.slice(1).replace(/^x/i, '0x')))
     if (!Object.hasOwn(entities, key)) throw new Error('Unsupported HTML entity')
     return entities[key]
   })
-  assertCleanZeroLeak(decoded, source)
+}
+
+function viewerIsland(html, expected, source, approved) {
+  let found = false
+  let active = false
+  let payload = ''
+  const invalid = new Error('Expected one complete viewer JSON island')
+  const rest = new HTMLRewriter().on('*', {
+    element(tag) {
+      const attributes = [...tag.attributes]
+      const ids = attributes.filter(([key]) => key === 'id')
+      if (!ids.some(([, value]) => decodeEntities(value).toLowerCase() === 'archive')) return
+      const types = attributes.filter(([key]) => key === 'type')
+      if (found || tag.tagName !== 'script' || tag.selfClosing || tag.hasAttribute('src') ||
+        ids.length !== 1 || types.length !== 1 || decodeEntities(types[0][1]).toLowerCase() !== 'application/json') throw invalid
+      found = active = true
+      tag.onEndTag(() => { active = false })
+      // Keep both tags, including all of their attributes, in the leak scan.
+      tag.setInnerContent('')
+    }
+  }).on('script', {
+    text(chunk) { if (active) payload += chunk.text }
+  }).transform(html)
+  if (!found || active) throw invalid
+  if (payload.trim() !== expected) throw new Error('Viewer data differs from the approved edition')
+  assertCleanZeroLeak(JSON.parse(payload), source, approved)
+  return rest
+}
+
+export function checkHTML(html, source, expected, plates = []) {
+  const approved = new Set(plates.map(p => p.src).filter(Boolean))
+  if (expected !== undefined) html = viewerIsland(html, expected, source, approved)
+  const surrounding = text => {
+    if (/data:image\//i.test(decodeEntities(text))) throw new Error('Unapproved inline image')
+    return text
+  }
+  let text = ''
+  let offset = 0
+  for (const match of html.matchAll(/data:image\/[^"'<>`)]*/gi)) {
+    const url = match[0].replaceAll('&#43\x3b', '+')
+    if (!approved.has(url)) throw new Error('Unapproved inline image')
+    text += surrounding(html.slice(offset, match.index)) + url.slice(0, url.indexOf(',') + 1)
+    offset = match.index + match[0].length
+  }
+  text += surrounding(html.slice(offset))
+  assertCleanZeroLeak(text, source)
+  assertCleanZeroLeak(decodeEntities(text), source)
 }
 
 export function redact(source) {
   const rules = forbidden(source)
   function clean(value) {
-    if (typeof value === 'string') return value.normalize('NFKC').split(marker).map(part => cleanPart(part, rules)).join(marker)
+    if (typeof value === 'string') return normalize(value).split(marker).map(part => cleanPart(part, rules)).join(marker)
     if (Array.isArray(value)) return value.filter(item => !item?.private).map(clean)
     if (value && typeof value === 'object') {
       if (value.private || value.living) return '[private]'
@@ -133,7 +183,7 @@ export function redact(source) {
     if (hidden(person)) return { id, parents, living: true, name: 'Living', sex: 'U' }
     const { name, sex = 'U', born, died, bio, personal, quote, parentEvidence, source: citation } = person
     const spouses = (person.spouses ?? []).filter(key => visible.has(key)).map(key => ids.get(key))
-    return { id, parents, spouses, living: false, ...clean({ name, sex, born, died, bio, personal, quote, parentEvidence, source: citation }) }
+    return { id, parents, spouses, living: false, sex, ...clean({ name, born, died, bio, personal, quote, parentEvidence, source: citation }) }
   })
   const approved = approvedItems(source, source.plates)
   const plates = approved.map(({ caption, role, boxes = [], subjects = [] }) => ({

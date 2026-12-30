@@ -1,13 +1,14 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
 import { Database } from 'bun:sqlite'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { options, root, themes } from '../lib/archive.mjs'
+import { load, options, read, root, themes } from '../lib/archive.mjs'
 import { build } from '../site/build.mjs'
-import { auditHTML } from '../book/audit.mjs'
+import { auditHTML, measured } from '../book/audit.mjs'
 import { auditPDF, buildBook } from '../book/build.mjs'
 import { buildAtlas } from '../atlas/build.mjs'
-import { checkHTML } from '../gates/redact.mjs'
+import { checkHTML, redact } from '../gates/redact.mjs'
 import { fromVault } from '../importers/from-vault.mjs'
 import { verifyWave } from '../swarm/verify-wave.mjs'
 import { board } from '../swarm/tk.mjs'
@@ -23,11 +24,48 @@ const mode = path => statSync(file(path)).mode & 0o777
 test('the package, CLI and showcase advertise one version and document unlinked GEDCOM exports', () => {
   const read = name => readFileSync(join(root, name), 'utf8')
   const { version } = JSON.parse(read('package.json'))
-  expect(version).toBe('0.2.2')
+  expect(version).toBe('0.2.3')
   expect(read('cmd/heirloom/main.go')).toContain(`heirloom v${version}`)
   for (const page of ['index', 'attribution']) expect(read(`docs-site/${page}.html`)).toContain(`Family Heirloom Kit · ${version}`)
   expect(read('README.md')).toContain('unlinked people and separate branches')
   expect(read('README.md')).not.toContain('requires one connected family')
+  expect(read('docs/ARCHIVE-PLAYBOOK.md')).toContain('../README.md#work-together')
+  for (const name of ['README.md', 'project/README.md']) expect(read(name)).toContain('\n## Work together\n')
+})
+
+test('archive, plates and templates must be regular files inside the project', () => {
+  const project = file('project')
+  mkdirSync(project)
+  const input = join(project, 'archive.json')
+  const plate = join(project, 'sample.jpg')
+  const save = () => writeFileSync(input, JSON.stringify({ title: 'Example', people: [{ id: 'a', name: 'Public', living: false }],
+    plates: [{ file: 'sample.jpg', caption: 'Photo', approved: true }] }))
+  symlinkSync(join(root, 'examples/demo-family/archive.json'), input)
+  expect(() => load({ input })).toThrow(/regular/)
+  rmSync(input)
+  save()
+  symlinkSync(join(root, 'examples/demo-family/portrait-a.jpg'), plate)
+  expect(() => load({ input })).toThrow(/regular/)
+  rmSync(plate)
+  mkdirSync(plate)
+  expect(() => load({ input })).toThrow(/regular/)
+  mkdirSync(join(project, 'templates'))
+  writeFileSync(file('outside.html'), 'Outside')
+  symlinkSync(file('outside.html'), join(project, 'templates', 'override.html'))
+  symlinkSync(dir, join(project, 'templates', 'escaped'))
+  symlinkSync('/dev/null', join(project, 'device'))
+  const cwd = process.cwd()
+  try {
+    process.chdir(project)
+    for (const path of ['override.html', 'escaped/outside.html', 'device', '../outside.html', 'sample.jpg']) {
+      expect(() => read(path)).toThrow()
+    }
+    expect(read('site/index.html')).toContain('id="archive"')
+    expect(() => load({ input: 'templates/escaped/outside.html' })).toThrow(/regular/)
+    expect(() => load({ input: '/dev/null' })).toThrow()
+  } finally {
+    process.chdir(cwd)
+  }
 })
 
 test('EXIF output creates private copies and replaces previously permissive files', () => {
@@ -54,6 +92,51 @@ test('the shared board uses WAL and private permissions even on an existing data
   } finally {
     db.close()
   }
+})
+
+test('board tolerates disappearing sidecars, not a missing main file', () => {
+  const paths = ['-wal', '-shm'].map(suffix => file('board.sqlite' + suffix))
+  for (const path of paths) writeFileSync(path, '')
+  let vanish = paths
+  const chmod = fs.chmodSync
+  const spy = spyOn(fs, 'chmodSync').mockImplementation((path, mode) => {
+    if (vanish.includes(path)) {
+      vanish = vanish.filter(p => p !== path)
+      rmSync(path)
+    }
+    return chmod(path, mode)
+  })
+  try {
+    expect(board(dir, ['list'])).toBeEmpty()
+    expect(vanish).toBeEmpty()
+    vanish = [file('board.sqlite')]
+    expect(() => board(dir, ['list'])).toThrow(/ENOENT/)
+  } finally {
+    spy.mockRestore()
+  }
+})
+
+test('board retries only busy setup and stops at the deadline', () => {
+  const query = Database.prototype.query
+  let attempts = 0
+  const busy = Object.assign(new Error('Database busy'), { code: 'SQLITE_BUSY' })
+  const stub = spyOn(Database.prototype, 'query').mockImplementation(function (sql) {
+    if (sql.startsWith('PRAGMA journal_mode') && ++attempts <= 2) throw busy
+    return query.call(this, sql)
+  })
+  const now = spyOn(performance, 'now')
+  try {
+    expect(board(dir, ['create', 'Only once']).id).toBe(1)
+    expect(attempts).toBe(3)
+    attempts = 0
+    now.mockReturnValueOnce(0).mockReturnValueOnce(20001)
+    expect(() => board(dir, ['list'])).toThrow('Database busy')
+    expect(attempts).toBe(1)
+  } finally {
+    now.mockRestore()
+    stub.mockRestore()
+  }
+  expect(board(dir, ['list'])).toHaveLength(1)
 })
 
 test('task CLI releases to open, rejects competing owners and sends messages to each channel', () => {
@@ -101,6 +184,27 @@ test('manifest binds all waves, detects tampering, broken links, duplicates and 
   }
 })
 
+test('manifest case collisions cannot overwrite evidence', () => {
+  mkdirSync(file('wave'))
+  for (const name of ['Manifest.json', 'MANIFEST.JSON', 'wave/MaNiFeSt.JsOn']) {
+    writeFileSync(file(name), 'evidence')
+    for (const write of [true, false]) {
+      expect(() => verifyWave(dir, write)).toThrow(/conflicts/)
+      expect(text(name)).toBe('evidence')
+    }
+    rmSync(file(name))
+  }
+})
+
+test('vault preserves private aliases and uses lexical filename order', () => {
+  writeFileSync(file('Z.md'), `---\nname: Person\naliases: [Blue Finch, "Bird, Sea", 'Old Nick']\n---\n`)
+  writeFileSync(file('a.md'), '---\nname: Public\nliving: false\nbio: Blue Finch and Bird, Sea met Old Nick\n---\n')
+  const source = fromVault(dir)
+  expect(source.people.map(p => p.id)).toEqual(['Z', 'a'])
+  expect(source.people[0].aliases).toEqual(['Blue Finch', 'Bird, Sea', 'Old Nick'])
+  expect(redact(source).people[1].bio).toBe('[private] and [private] met [private]')
+})
+
 test('vault extracts explicit front matter and never publishes the notebook body', () => {
   writeFileSync(file('a.md'), '---\ntype: person\nname: Ari\nliving: false\nborn: 1820\ndied: 1890\n---\nUnreviewed story')
   writeFileSync(file('b.md'), '---\nname: Bo\nparents: [a]\n---\n')
@@ -117,7 +221,7 @@ test('vault never reads a body heading as a name and rejects duplicate keys and 
     return fromVault(dir)
   }
   expect(load('born: 0099').people[0]).toMatchObject({ name: 'Unknown', born: 99 })
-  for (const fields of ['living: true', 'name: One\nname: Two', 'born: 1e3', 'died: +2014', 'born: 0x10', 'born: 1.0']) {
+  for (const fields of ['living: true', 'name: One\nname: Two', 'born: 1e3', 'died: +2014', 'born: 0x10', 'born: 1.0', 'aliases: ["Broken, Name]']) {
     expect(() => load(fields)).toThrow()
   }
 })
@@ -126,6 +230,11 @@ test('all three themes build offline outputs and a US Letter book with both voic
   for (const theme of themes) {
     const voice = theme === 'nordic-clay' ? 'personal' : 'chronicle'
     await build(options(['--out', dir, '--theme', theme, '--voice', voice]))
+    expect(mode('.heirloom-build.json')).toBe(0o600)
+    const hash = path => createHash('sha256').update(readFileSync(path)).digest('hex')
+    expect(JSON.parse(text('.heirloom-build.json'))).toEqual({
+      'archive.json': hash(join(root, 'examples/demo-family/archive.json')), 'book.html': hash(file('book.html'))
+    })
     for (const path of ['book.html', 'atlas.html', 'index.html']) {
       const html = text(path)
       expect(html).toContain(`<html lang="en" data-theme="${theme}">`)
@@ -166,7 +275,7 @@ test('vendor license years and image encodings do not mask genuine narrative or 
   const html = text('site/index.html')
   const data = html.match(/id="archive">([\s\S]+?)<\/script>/)[1]
   expect(() => checkHTML(html, source, data)).not.toThrow()
-  expect(() => checkHTML('<img src="data:image/png\x3bbase64,2023">', source)).not.toThrow()
+  expect(() => checkHTML('<img src="data:image/png\x3bbase64,2023">', source)).toThrow(/Unapproved inline image/)
   for (const change of [
     html.replace('id="archive"', 'id="wrong"'), html.replace('application/json', 'text/plain'),
     html.replace(data, '{'), html.replace(data, '{}'), html.replace(data, String.raw`{"name":"Demo \u0046inch"}`),
@@ -185,7 +294,28 @@ test('standalone book and atlas builds use private modes and drop only stale boo
   await buildBook(config)
   expect(mode('.')).toBe(0o700)
   expect(existsSync(file('book.pdf'))).toBe(false)
-  for (const path of ['atlas.html', 'atlas.js', 'book.html']) expect(mode(path)).toBe(0o600)
+  for (const path of ['atlas.html', 'atlas.js', 'book.html', '.heirloom-build.json']) expect(mode(path)).toBe(0o600)
+  expect(Object.keys(JSON.parse(text('.heirloom-build.json')))).toEqual(['archive.json', 'book.html'])
+})
+
+test('atlas coordinates stay in fixed decimal notation', async () => {
+  const input = file('archive.json')
+  writeFileSync(input, JSON.stringify({ title: 'Example', people: [{ id: 'a', name: 'Public', living: false }],
+    places: [{ name: 'Port', lat: .00001, lon: -1.23e-8, approved: true }] }))
+  await buildAtlas(options(['--input', input, '--out', file('site')]))
+  const html = text('site/atlas.html')
+  expect(html).toContain('data-lat="0.00001" data-lon="-0.0000000123"')
+  expect(html).toContain('0.00001, -0.0000000123')
+})
+
+test('only a fresh measurement on the real body element can pass layout', () => {
+  expect(() => auditHTML('<BODY DATA-CHECKED = "2">')).toThrow(/preset/)
+  expect(measured('<html><body class="page" data-checked="2"></body></html>', 2)).toBe(true)
+  for (const dom of ['<body><span data-checked="2">', '<body data-checked="20">', '<body x-data-checked="2">',
+    `<body title=' data-checked="2"'>`, '<!--<body data-checked="2">--><body>',
+    `<script>const fake = '<body data-checked="2">'</script><body>`]) {
+    expect(measured(dom, 2)).toBe(false)
+  }
 })
 
 test('a failed second atlas write leaves both live files intact', async () => {
@@ -214,7 +344,7 @@ appendFileSync('profiles', profile + '\\n')
 if (process.env.FAIL_LAYOUT) process.exit(1)
 const path = Bun.argv.find(arg => arg.startsWith('--print-to-pdf='))?.split('=')[1]
 if (path) writeFileSync(path, 'invalid PDF')
-else console.log('data-checked="14"')
+else console.log('<body data-checked="14">')
 `, { mode: 0o700 })
   for (const layout of [true, false]) {
     const result = Bun.spawnSync([process.execPath, join(root, 'book/build.mjs'), '--out', 'edition', '--pdf'], {

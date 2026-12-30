@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 export function auditHTML(html) {
+  if (/data-checked\s*=/i.test(html)) throw new Error('Book must not contain a preset layout result')
   const sheets = [...html.matchAll(/<article class="sheet">([\s\S]*?)<\/article>/g)]
   if (!sheets.length || !/@page\s*\{\s*size:\s*letter/i.test(html) ||
     !/\.sheet\s*\{\s*break-after:\s*page/.test(html) || !html.includes('height: 11in') ||
@@ -17,6 +18,15 @@ export function auditHTML(html) {
     }
   }
   return sheets.length
+}
+
+export function measured(dom, pages) {
+  if (dom.match(/<body\b[^>]*\sdata-checked="([0-9]+)"/)?.[1] !== String(pages)) return false
+  let result
+  new HTMLRewriter().on('body', {
+    element(body) { result ??= body.getAttribute('data-checked') === String(pages) }
+  }).transform(dom)
+  return result === true
 }
 
 export function chrome(args) {
@@ -41,7 +51,7 @@ export function auditLayout(path) {
   const url = pathToFileURL(resolve(path)).href
   const expected = auditHTML(readFileSync(path, 'utf8'))
   const dom = chrome(['--window-size=1200,1200', '--virtual-time-budget=1500', '--dump-dom', `${url}#audit`])
-  if (!dom.includes(`data-checked="${expected}"`)) throw new Error('Chromium detected overflow, an unreadable image or a missing page')
+  if (!measured(dom, expected)) throw new Error('Chromium detected overflow, an unreadable image or a missing page')
 }
 
 if (import.meta.main) {

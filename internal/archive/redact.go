@@ -1,7 +1,6 @@
 package archive
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"regexp"
@@ -78,8 +77,9 @@ type Archive struct {
 func (a Archive) PlateFile(i int) string { return a.files[i] }
 
 type filter struct {
-	re    *regexp.Regexp
-	short bool
+	re      *regexp.Regexp
+	short   bool
+	clitics string
 }
 
 var contact = regexp.MustCompile(`(?i)^(email|phone|address|birthDate|dob|location|contact|notes|privateTerms)$`)
@@ -97,14 +97,23 @@ func publicSubjects(item object, eligible map[string]bool) bool {
 	return true
 }
 
-func filters(source object, eligible map[string]bool) []filter {
+func normalize(text string) string {
+	return norm.NFKC.String(strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, text))
+}
+
+func filters(source object, eligible map[string]bool) ([]filter, error) {
 	terms := map[string]bool{}
 	var walk func(any, bool)
 	walk = func(value any, private bool) {
 		switch v := value.(type) {
 		case string:
 			if private {
-				terms[strings.TrimSpace(norm.NFKC.String(v))] = true
+				terms[strings.TrimSpace(normalize(v))] = true
 			}
 		case []any:
 			for _, item := range v {
@@ -141,30 +150,50 @@ func filters(source object, eligible map[string]bool) []filter {
 		}
 	}
 	var rules []filter
+	invalid := errors.New("private term too long or unsupported, shorten it before publication")
 	for term := range terms {
 		if term == "" || term == "Living" {
 			continue
 		}
+		if len(term) > 16*1024 {
+			return nil, invalid
+		}
 		n := utf8.RuneCountInString(term)
 		short := n <= 3 && (n < 2 || !unspaced.MatchString(term))
+		var clitics string
+		if short && n >= 2 {
+			switch {
+			case hebrew.MatchString(term):
+				clitics = "ובלמכש"
+			case arabic.MatchString(term):
+				clitics = "وبلكف"
+			}
+		}
 		parts := strings.Fields(term)
 		for i := range parts {
 			parts[i] = regexp.QuoteMeta(parts[i])
 		}
-		rules = append(rules, filter{regexp.MustCompile(`(?i)` + strings.Join(parts, `[\s\p{Z}]+`)), short})
+		// An invisible separator may have been the only gap between names.
+		re, err := regexp.Compile(`(?i)` + strings.Join(parts, `(?:[\s\p{Z}\x0b\x85]+)?`))
+		if err != nil {
+			return nil, invalid
+		}
+		rules = append(rules, filter{re, short, clitics})
 	}
-	return rules
+	return rules, nil
 }
 
-var unspaced = regexp.MustCompile(`[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}\p{Thai}]`)
+var unspaced = regexp.MustCompile(`[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}\p{Thai}\p{Lao}\p{Khmer}\p{Myanmar}\p{Tibetan}]`)
+var hebrew = regexp.MustCompile(`^\p{Hebrew}+$`)
+var arabic = regexp.MustCompile(`^\p{Arabic}+$`)
 
-func word(c rune) bool { return unicode.IsLetter(c) || unicode.IsNumber(c) }
+func word(c rune) bool { return unicode.IsLetter(c) || unicode.IsNumber(c) || unicode.IsMark(c) }
 
 const marker = "[private]"
 
 func (a Archive) clean(value any) string {
 	s, _ := value.(string)
-	parts := strings.Split(norm.NFKC.String(s), marker)
+	parts := strings.Split(normalize(s), marker)
 	for i, part := range parts {
 		parts[i] = a.cleanPart(part)
 	}
@@ -185,7 +214,10 @@ func (a Archive) cleanPart(s string) string {
 			_, size := utf8.DecodeRuneInString(s[start:])
 			offset = start + size
 			if f.short {
-				before, _ := utf8.DecodeLastRuneInString(s[:start])
+				before, size := utf8.DecodeLastRuneInString(s[:start])
+				if strings.ContainsRune(f.clitics, before) {
+					before, _ = utf8.DecodeLastRuneInString(s[:start-size])
+				}
 				after, _ := utf8.DecodeRuneInString(s[end:])
 				if word(before) || word(after) {
 					continue
@@ -222,7 +254,7 @@ func (a Archive) text(v any) *Text {
 }
 
 func (a Archive) Check(text string) error {
-	text = norm.NFKC.String(text)
+	text = normalize(text)
 	if a.clean(text) != text {
 		return errors.New("private text found, publication stopped")
 	}
@@ -231,18 +263,23 @@ func (a Archive) Check(text string) error {
 
 var viewerKey = regexp.MustCompile(`^(title|people|plates|places|chapters|en|es|id|name|living|sex|parents|spouses|born|died|bio|personal|quote|parentEvidence|source|subjects|role|caption|boxes|src|rect|text|body|lat|lon|note|region|day)$`)
 
-func inlinePlate(src string) bool {
-	prefix, encoded, ok := strings.Cut(src, ",")
-	if !ok || encoded == "" || prefix != "data:image/jpeg\x3bbase64" && prefix != "data:image/png\x3bbase64" {
-		return false
+// ApprovedImages contains only the stripped image URLs loaded for this edition.
+func (a Archive) ApprovedImages() map[string]bool {
+	approved := make(map[string]bool, len(a.Plates))
+	for _, plate := range a.Plates {
+		if plate.Src != "" {
+			approved[plate.Src] = true
+		}
 	}
-	_, err := base64.StdEncoding.DecodeString(encoded)
-	return err == nil
+	return approved
 }
+
+var imageURL = regexp.MustCompile(`(?i)data:image/`)
 
 // CheckJSON looks inside escaped strings and keys as well as anonymous
 // records. A plain substring search of serialized JSON misses both cases.
 func (a Archive) CheckJSON(data []byte, full bool) error {
+	approved := a.ApprovedImages()
 	var value any
 	if err := json.Unmarshal(data, &value); err != nil {
 		return errors.New("invalid viewer data")
@@ -251,6 +288,9 @@ func (a Archive) CheckJSON(data []byte, full bool) error {
 	check = func(v any) error {
 		switch item := v.(type) {
 		case string:
+			if imageURL.MatchString(item) {
+				return errors.New("unapproved inline image")
+			}
 			return a.Check(item)
 		case []any:
 			for _, child := range item {
@@ -274,9 +314,10 @@ func (a Archive) CheckJSON(data []byte, full bool) error {
 						return err
 					}
 				}
-				// Compare image bytes against the approved projection in publish.
-				// A base64 sequence isn't text, even if it resembles a year.
-				if src, ok := child.(string); key == "src" && ok && inlinePlate(src) {
+				if src, ok := child.(string); key == "src" && ok && approved[src] {
+					continue
+				}
+				if key == "sex" && (child == "M" || child == "F" || child == "U") {
 					continue
 				}
 				if key == "born" || key == "died" {
@@ -315,7 +356,11 @@ func Read(data []byte) (Archive, error) {
 		ids[id] = "p" + strconv.Itoa(i+1)
 		eligible[id] = !hidden(p)
 	}
-	a := Archive{filters: filters(source, eligible), Plates: []Plate{}, Places: []Place{}}
+	rules, err := filters(source, eligible)
+	if err != nil {
+		return Archive{}, err
+	}
+	a := Archive{filters: rules, Plates: []Plate{}, Places: []Place{}}
 	a.Title = *a.text(source["title"])
 	for _, v := range list(source["people"]) {
 		p := v.(object)

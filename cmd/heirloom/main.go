@@ -47,7 +47,7 @@ func run(args []string, out io.Writer) error {
 	cmd, args := args[0], args[1:]
 	switch cmd {
 	case "version", "--version":
-		_, err := fmt.Fprintln(out, "heirloom v0.2.2")
+		_, err := fmt.Fprintln(out, "heirloom v0.2.3")
 		return err
 	case "dossier":
 		if len(args) == 2 && args[0] == "init" {
@@ -170,6 +170,11 @@ func run(args []string, out io.Writer) error {
 
 func importArchive(kind, name string) error {
 	const target = "archive.json"
+	lock, err := safeio.Lock(".")
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	old, err := safeio.Read(target)
 	if err == nil {
 		demo, err := kit.Defaults.ReadFile("examples/demo-family/archive.json")
